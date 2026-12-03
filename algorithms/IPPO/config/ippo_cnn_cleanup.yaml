@@ -10,5 +10,6 @@ defaults:
 "ENV_KWARGS":
   "num_agents": 7
   "num_inner_steps": 1000
+  "obs_size": 7  # project default (599J): smaller view than upstream 11
   "cnn": True
   "jit": True

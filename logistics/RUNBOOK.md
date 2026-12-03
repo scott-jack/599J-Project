@@ -5,6 +5,9 @@
 - This repo is a fork of SocialJax. Its base is upstream `cooperativex/SocialJax` main at
   `67383704d5e54fb4d49a3dbc7f50afa92ccfa6db` (2026-11-27). This is after v1.1.0, so it includes the agent-overlap fix.
   We compare our conditions to our own A0 baseline, not to the paper curves.
+- Agent view: **7×7** egocentric window for Cleanup and Harvest open (upstream default is 11×11). Set in
+  `algorithms/IPPO/config/ippo_cnn_{cleanup,harvest_open}.yaml`. Override per run with `ENV_KWARGS.obs_size=N` (use an odd N).
+  `run_meta.json` records the value as `obs_size`.
 - Python 3.10, JAX 0.6.2 (CUDA 12 wheels), dependency pins in `requirements.txt`.
 
 ## Colab (default)

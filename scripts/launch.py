@@ -28,6 +28,7 @@ import datetime as dt
 import json
 import os
 import platform
+import re
 import shlex
 import socket
 import subprocess
@@ -58,6 +59,19 @@ def _git(*args):
     try:
         return subprocess.check_output(["git", *args], cwd=REPO, text=True).strip()
     except Exception:
+        return None
+
+
+def _obs_size(algo, env, overrides):
+    """View window size: last CLI override wins, else the value in the algo/env YAML."""
+    for o in reversed(overrides):
+        if o.lstrip("+").startswith("ENV_KWARGS.obs_size="):
+            return int(o.split("=", 1)[1])
+    cfg = REPO / "algorithms" / algo / "config" / f"{algo.lower()}_cnn_{env}.yaml"
+    try:
+        m = re.search(r'"?obs_size"?\s*:\s*(\d+)', cfg.read_text())
+        return int(m.group(1)) if m else None  # None = env constructor default
+    except OSError:
         return None
 
 
@@ -134,6 +148,7 @@ def main():
         "env": args.env,
         "algo": args.algo,
         "seed": args.seed,
+        "obs_size": _obs_size(args.algo, args.env, overrides),
         "reward": args.reward,
         "smoke": args.smoke,
         "git_commit": _git("rev-parse", "HEAD"),
