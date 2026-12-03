@@ -8,6 +8,9 @@
 - Agent view: **7×7** egocentric window for Cleanup and Harvest open (upstream default is 11×11). Set in
   `algorithms/IPPO/config/ippo_cnn_{cleanup,harvest_open}.yaml`. Override per run with `ENV_KWARGS.obs_size=N` (use an odd N).
   `run_meta.json` records the value as `obs_size`.
+- Cleanup start pollution: env option `initial_dirt_fraction` (599J addition in `socialjax/environments/cleanup/clean_up.py`).
+  `null` (default) keeps the upstream map, 0.47 pollution at reset, above the 0.4 apple-growth threshold.
+  A number makes that fraction of cells dirty at random at each reset. Rewards are not changed. Example: `ENV_KWARGS.initial_dirt_fraction=0.2`.
 - Python 3.10, JAX 0.6.2 (CUDA 12 wheels), dependency pins in `requirements.txt`.
 
 ## Colab (default)

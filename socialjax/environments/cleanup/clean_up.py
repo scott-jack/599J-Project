@@ -207,6 +207,7 @@ class Clean_up(MultiAgentEnv):
         thresholdDepletion=0.4,  # 0.4
         thresholdRestoration=0.0,
         dirtSpawnProbability=0.5,
+        initial_dirt_fraction=None,  # 599J: None = map default (F cells). Else random dirt at reset, as a fraction of the dirtFraction denominator.
         delayStartOfDirtSpawning=50, # 50
         jit=True,
         
@@ -308,6 +309,13 @@ class Clean_up(MultiAgentEnv):
         self.RIVER = find_positions(nums_map, char_to_int['S'])
         self.POTENTIAL_DIRT = find_positions(nums_map, char_to_int['H'])
         self.DIRT = find_positions(nums_map, char_to_int['F'])
+        # 599J addition. Same denominator as dirtFraction in step(): dirt-capable cells + river cells.
+        self.initial_dirt_count = None
+        if initial_dirt_fraction is not None:
+            n_cells = len(self.POTENTIAL_DIRT) + len(self.DIRT)
+            k = int(round(initial_dirt_fraction * (n_cells + len(self.RIVER))))
+            assert 0 <= k <= n_cells, f"initial_dirt_fraction={initial_dirt_fraction} needs {k} dirt cells, only {n_cells} exist"
+            self.initial_dirt_count = k
 
 
         
@@ -1350,6 +1358,12 @@ class Clean_up(MultiAgentEnv):
 
             potential_dirt_and_dirt = jnp.concatenate((potential_dirt, dirt))
             potential_dirt_and_dirt_label = jnp.concatenate((potential_dirt_label, dirt_label))
+            if self.initial_dirt_count is not None:
+                # 599J: exactly initial_dirt_count random cells start as dirt.
+                n_cells = len(potential_dirt_and_dirt)
+                labels = jnp.where(jnp.arange(n_cells) < self.initial_dirt_count, Items.dirt, Items.potential_dirt).astype(jnp.int16)
+                # fold_in leaves the upstream key stream unchanged.
+                potential_dirt_and_dirt_label = jax.random.permutation(jax.random.fold_in(key, 599), labels)
 
 
             # set wall

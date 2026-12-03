@@ -11,5 +11,6 @@ defaults:
   "num_agents": 7
   "num_inner_steps": 1000
   "obs_size": 7  # project default (599J): smaller view than upstream 11
+  "initial_dirt_fraction": null  # 599J env option; null = upstream map (0.47 pollution at reset)
   "cnn": True
   "jit": True
