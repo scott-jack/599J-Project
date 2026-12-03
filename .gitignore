@@ -25,3 +25,11 @@ test_lbf_simple.py
 # Local training/eval logs and cluster launch script
 logs/
 run_socialjax.sh
+
+# Secrets and OS junk
+.env
+.DS_Store
+
+# Project: local venv and local run outputs (Colab runs go to Drive)
+.venv/
+results_local/

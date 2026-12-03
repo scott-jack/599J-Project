@@ -1,0 +1,53 @@
+# Runbook: how to run training
+
+## Pinned versions
+
+- This repo is a fork of SocialJax. Its base is upstream `cooperativex/SocialJax` main at
+  `67383704d5e54fb4d49a3dbc7f50afa92ccfa6db` (2026-11-27). This is after v1.1.0, so it includes the agent-overlap fix.
+  We compare our conditions to our own A0 baseline, not to the paper curves.
+- Python 3.10, JAX 0.6.2 (CUDA 12 wheels), dependency pins in `requirements.txt`.
+
+## Colab (default)
+
+Open `notebooks/colab_runner.ipynb` in Colab (File → Open notebook → GitHub → `scott-jack/599J-Project`).
+Select an A100 runtime. Run the cells in order. Outputs go to `/content/drive/MyDrive/599j/runs/`.
+Colab only clones what is pushed to GitHub. Push your branch first and set `BRANCH` in cell 1.
+
+## Any Linux GPU machine (RunPod, lab server)
+
+```bash
+git clone https://github.com/scott-jack/599J-Project.git && cd 599J-Project
+bash scripts/setup_env.sh .venv cuda
+.venv/bin/python scripts/launch.py --env cleanup --seed 0 --smoke --out-root ~/599j
+```
+
+Use `tmux` for long runs. For several jobs on one GPU, add `--mem-fraction 0.2` to each.
+
+## Local Mac (CPU, pipeline checks only)
+
+```bash
+bash scripts/setup_env.sh .venv cpu
+.venv/bin/python scripts/launch.py --env cleanup --seed 0 --smoke
+```
+
+The smoke budget with 7 agents is slow on CPU (about 35 minutes on an M-series MacBook). Use it to check that code runs, not for timing.
+
+## What every run writes
+
+`<out-root>/runs/<UTC time>_<env>_<condition>_s<seed>[_smoke][_tag]_<host>/`
+
+| File | Content |
+| --- | --- |
+| `run_meta.json` | git commit + dirty flag, upstream commit, condition, seed, full command, GPU, JAX version, exit code, wall time |
+| `train.log` | full stdout/stderr |
+| `hydra/.hydra/config.yaml` | resolved config (all hyperparameters) |
+| `checkpoints/` | trained params (`.pkl`) |
+| `evaluation/<env>/*.gif` | one rendered episode from the final policy |
+
+Run directory names include time and host, so teammates can write to the same Drive folder in parallel without clashes.
+
+## Rules (from HANDOFF)
+
+- `scripts/launch.py` always passes `reward=individual`. Do not override it.
+- Commit before a real run. `run_meta.json` records `git_dirty: true` if tracked files had uncommitted changes.
+- W&B: project `599j-shared-state`. Key from the `WANDB_API_KEY` env var or a Colab secret. Never in code.
