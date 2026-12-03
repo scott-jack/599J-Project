@@ -137,6 +137,8 @@ def main():
     env = os.environ.copy()
     env["PYTHONPATH"] = f"{REPO}{os.pathsep}{env.get('PYTHONPATH', '')}".rstrip(os.pathsep)
     env["WANDB_DIR"] = str(run_dir)
+    # Headless plotting. Colab exports MPLBACKEND=module://matplotlib_inline..., which the venv cannot load.
+    env["MPLBACKEND"] = "Agg"
     if args.mem_fraction is not None:
         env["XLA_PYTHON_CLIENT_MEM_FRACTION"] = str(args.mem_fraction)
         env["XLA_PYTHON_CLIENT_PREALLOCATE"] = "true"
