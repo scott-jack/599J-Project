@@ -100,7 +100,7 @@ This repo **is** a fork of SocialJax (full upstream history, origin `scott-jack/
 2. Read the IPPO config and code. Report to Andrew:
    - Number of agents (paper and config default is 7, `ENV_KWARGS.num_agents`). Can it be set to 2?
    - **Parameter sharing.** Do all agents share one network? If yes, the agents are less "independent" than the plan assumes. Find the config option. Prefer separate parameters per agent. If that is too slow, keep sharing, add an agent-ID input, and write this down as a limitation.
-   - View radius setting and its default.
+   - View radius setting and its default. (Done: `ENV_KWARGS.obs_size`. Upstream default 11; project default 7, smaller arm 5. See `logistics/RUNBOOK.md`.)
    - Total timesteps and number of parallel envs in the default config.
 3. Measure environment steps per second during training on the A100, for N=2 and (if cheap) N=7.
 4. Do the same for `harvest_open` (the Harvest variant for this project).

@@ -42,7 +42,7 @@ Prior Cleanup work changes rewards. Prior signaling and adversarial-communicatio
 
 Every condition uses the same environment, network, PPO hyperparameters and training budget. Only the suffix values change.
 
-**Environment.** SocialJax Cleanup and Commons Harvest, both with independent PPO and environment reward only. Start with N=2 agents and add N=5 only if a seed trains fast enough. Two view radii: the default egocentric window and a smaller one, to vary partial observability.
+**Environment.** SocialJax Cleanup and Commons Harvest, both with independent PPO and environment reward only. Start with N=2 agents and add N=5 only if a seed trains fast enough. Two view sizes, to vary partial observability: **7×7** (project default) and **5×5** (smaller). Both are egocentric windows. SocialJax's own default is 11×11. We use 7×7 so agents see only part of the river and orchard. We compare all conditions to our own A0 baseline, not to the paper curves.
 
 **The suffix.** Each agent's local RGB window goes through a CNN. A short vector is concatenated onto the CNN features before the actor and critic heads:
 
