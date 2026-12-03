@@ -40,14 +40,23 @@ The smoke budget with 7 agents is slow on CPU (about 35 minutes on an M-series M
 | --- | --- |
 | `run_meta.json` | git commit + dirty flag, upstream commit, condition, seed, full command, GPU, JAX version, exit code, wall time |
 | `train.log` | full stdout/stderr |
+| `metrics.jsonl` | one line of training metrics per PPO update (returns, cleaning, losses). Written even when W&B is off |
 | `hydra/.hydra/config.yaml` | resolved config (all hyperparameters) |
 | `checkpoints/` | trained params (`.pkl`) |
 | `evaluation/<env>/*.gif` | one rendered episode from the final policy |
 
 Run directory names include time and host, so teammates can write to the same Drive folder in parallel without clashes.
 
+## Plotting without W&B
+
+```bash
+python scripts/plot_metrics.py <run_dir> [<run_dir> ...]            # writes <first run_dir>/curves.png
+python scripts/plot_metrics.py <run_dir> --list                      # show metric names
+python scripts/plot_metrics.py <run_dir> --keys returned_episode_returns cleaned_water
+```
+
 ## Rules (from HANDOFF)
 
 - `scripts/launch.py` always passes `reward=individual`. Do not override it.
 - Commit before a real run. `run_meta.json` records `git_dirty: true` if tracked files had uncommitted changes.
-- W&B: project `599j-shared-state`. Key from the `WANDB_API_KEY` env var or a Colab secret. Never in code.
+- W&B (optional; metrics.jsonl is the source of truth): project `599j-shared-state`. Key from the `WANDB_API_KEY` env var or a Colab secret. Never in code.

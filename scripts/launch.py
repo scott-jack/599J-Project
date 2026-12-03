@@ -7,11 +7,13 @@ What it does:
   1. Makes a unique run directory: <out_root>/runs/<UTC time>_<env>_<condition>_s<seed>_<host>/
   2. Writes run_meta.json: git commit, dirty flag, upstream SocialJax commit,
      full command, condition ID, seed, GPU, JAX version, wall time.
-  3. Runs `python algorithms/train.py ...` with the run directory as the working
+  3. Runs `python scripts/train_logged.py ...` (stock algorithms/train.py plus a
+     metrics.jsonl writer, see that file) with the run directory as the working
      directory. All relative outputs of the stock code (checkpoints/, evaluation/,
      outputs/ from Hydra, wandb/) therefore land in the run directory.
   4. Tees stdout/stderr to <run_dir>/train.log.
 
+Training curves: <run_dir>/metrics.jsonl (one line per PPO update). Plot with scripts/plot_metrics.py.
 Hydra also saves the resolved config to <run_dir>/outputs/<date>/<time>/.hydra/config.yaml.
 
 Examples:
@@ -116,7 +118,7 @@ def main():
         overrides += SMOKE_OVERRIDES
     overrides += hydra_overrides  # user overrides win (last one applies)
 
-    cmd = [args.python, str(REPO / "algorithms" / "train.py"), "--algo", args.algo, "--env", args.env, *overrides]
+    cmd = [args.python, str(REPO / "scripts" / "train_logged.py"), "--algo", args.algo, "--env", args.env, *overrides]
 
     env = os.environ.copy()
     env["PYTHONPATH"] = f"{REPO}{os.pathsep}{env.get('PYTHONPATH', '')}".rstrip(os.pathsep)
