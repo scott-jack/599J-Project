@@ -6,7 +6,8 @@ Cleanup vector, in this order (SUFFIX_NAMES):
   0 pollution        dirt cells / (dirt-capable cells + river cells).
                      This is the same quantity the env uses for apple growth
                      (clean_up.py step(): dirtFraction). Apples grow only while it
-                     is below thresholdDepletion (0.4). Range [0, ~0.53].
+                     is below thresholdDepletion (0.4). Range [0, 147/167 = 0.88]
+                     (147 dirt-capable cells, 20 river-only cells).
   1 apples           apples on the map / apple-capable cells. Range [0, 1].
   2 agents_at_river  fraction of agents within RIVER_RADIUS cells (Chebyshev
                      distance) of any river or dirt-capable cell. The clean beam
