@@ -1,0 +1,18 @@
+# 599J: IPPO on Cleanup with the global-state suffix (algorithms/IPPO/ippo_cnn_cleanup_suffix.py).
+# All project conditions (A0, A1, A3, ...) run through this config, so they share one code path.
+defaults:
+  - ippo_base
+  - _self_
+  - reward: individual  # project hard rule: individual rewards only
+
+"ENV_NAME": "clean_up"
+"CONDITION": "A0"           # A0 (no suffix) | A1 (time only) | A3 (true state)
+"PARAMETER_SHARING": False  # independent selfish agents: one network per agent
+
+"ENV_KWARGS":
+  "num_agents": 7
+  "num_inner_steps": 1000
+  "obs_size": 7                  # project default (upstream 11)
+  "initial_dirt_fraction": 0.3   # start pollution below the 0.4 apple threshold (upstream map: 0.47)
+  "cnn": True
+  "jit": True

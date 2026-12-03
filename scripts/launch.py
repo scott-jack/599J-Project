@@ -90,13 +90,16 @@ def main():
     ap.add_argument("--algo", default="IPPO")
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--condition", default="A0",
-                    help="condition ID for bookkeeping. Only A0 (stock IPPO) exists before Phase 3.")
+                    help="A0 | A1 | A3. With --env cleanup_suffix it selects the suffix (passed as CONDITION). "
+                         "Stock envs (e.g. cleanup) run only A0.")
     ap.add_argument("--reward", default="individual", choices=["individual", "common"],
                     help="Always 'individual' for this project (HANDOFF hard rule 4).")
     ap.add_argument("--out-root", default=os.environ.get("OUT_ROOT", str(REPO / "results_local")),
                     help="Where run directories go. On Colab: /content/drive/MyDrive/599j")
     ap.add_argument("--tag", default="", help="free-text label added to the run dir name")
     ap.add_argument("--smoke", action="store_true", help="tiny budget pipeline test")
+    ap.add_argument("--no-gif", action="store_true",
+                    help="skip the end-of-run evaluation GIF (GIF_NUM_FRAMES=0). It takes minutes with 7 agents.")
     ap.add_argument("--wandb", default=os.environ.get("WANDB_MODE", "disabled"),
                     choices=["disabled", "online", "offline"])
     ap.add_argument("--mem-fraction", type=float, default=None,
@@ -107,8 +110,9 @@ def main():
 
     if args.reward != "individual":
         print("WARNING: reward != individual. This is NOT a valid run for this project.", file=sys.stderr)
-    if args.condition != "A0":
-        sys.exit("Only condition A0 (stock IPPO) is implemented. Suffix conditions come in Phase 3.")
+    suffix_env = args.env.endswith("_suffix")
+    if args.condition != "A0" and not suffix_env:
+        sys.exit(f"Condition {args.condition} needs a suffix env (e.g. --env cleanup_suffix). Stock envs run only A0.")
 
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     host = socket.gethostname().split(".")[0][:12]
@@ -128,8 +132,12 @@ def main():
         f"ENTITY={os.environ['WANDB_ENTITY']}" if os.environ.get("WANDB_ENTITY") else "ENTITY=null",
         f"hydra.run.dir={run_dir}/hydra",
     ]
+    if suffix_env:
+        overrides.append(f"CONDITION={args.condition}")
     if args.smoke:
         overrides += SMOKE_OVERRIDES
+    if args.no_gif:
+        overrides.append("GIF_NUM_FRAMES=0")
     overrides += hydra_overrides  # user overrides win (last one applies)
 
     cmd = [args.python, str(REPO / "scripts" / "train_logged.py"), "--algo", args.algo, "--env", args.env, *overrides]
