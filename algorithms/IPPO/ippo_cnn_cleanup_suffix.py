@@ -1,6 +1,7 @@
 """
 599J: IPPO on Cleanup with an optional global-state suffix (conditions in suffix/conditions.py:
-A0, A1, AZ, A3, and the identity / reputation conditions A3I, A3R, A3Rs).
+A0, A1, AZ, A3, identity / reputation A3I, A3R, A3Rs, threshold features A3T,
+view gating A3V, A3Vs, role recommendation A3C, A3CV).
 
 Based on algorithms/IPPO/ippo_cnn_cleanup.py (stock). Differences, all on purpose:
   1. CONDITION selects the suffix (suffix/conditions.py). A0 uses the stock
@@ -27,6 +28,10 @@ Based on algorithms/IPPO/ippo_cnn_cleanup.py (stock). Differences, all on purpos
        zap_hit_river_share      share of hits on agents in the river zone
        equality                 1 - Gini of per-agent episode returns
        start_pollution          pollution at t = 0 (varies with initial_dirt_fraction_range)
+       view_size_mean           mean visible window (what view gating gives / would give)
+       clean_rate_assigned, clean_rate_unassigned   dirt cells per step while (not) recommended
+                                to clean. Without role_recommendation the roles are still drawn
+                                but hidden, so the two rates should match (built-in control).
 Rewards are not changed.
 """
 import jax
@@ -100,7 +105,8 @@ def make_train(config):
     def train(rng):
         network = build_networks(condition, n_agents, env.action_space().n, config["ACTIVATION"])
         init_img = jnp.zeros((1, *obs_shape))
-        init_x = make_agent_obs(condition, init_img, jnp.zeros((1, SUFFIX_DIM)))
+        init_suffix = apply_condition(condition, jnp.zeros((1, SUFFIX_DIM))) if uses_suffix(condition) else None
+        init_x = make_agent_obs(condition, init_img, init_suffix)
         network_params = []
         for i in range(n_agents):
             rng, _rng = jax.random.split(rng)
@@ -260,6 +266,10 @@ def make_train(config):
                 metric["zapped_low_rep"] + metric["zapped_high_rep"] + 1e-8)
             metric["zap_hit_river_share"] = metric["zapped_at_river"] / (metric["zapped"] + 1e-8)
             metric["equality"] = 1.0 - gini(returns)
+            metric["view_size_mean"] = metric["view_size"]
+            metric["clean_rate_assigned"] = metric["clean_hits_assigned"] / (metric["assigned"] + 1e-8)
+            metric["clean_rate_unassigned"] = (metric["clean_hits"] - metric["clean_hits_assigned"]) / (
+                1.0 - metric["assigned"] + 1e-8)
             for k in range(n_agents):
                 metric[f"return_agent_{k}"] = returns[k]
 

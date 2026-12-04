@@ -8,6 +8,12 @@ plus the env options (extra observation planes) each condition switches on.
   A3I   A3 + identity planes (one image plane per agent ID).
   A3R   A3 + identity + 2 reputation planes (each agent's clean / eat EMA on its cell).
   A3Rs  like A3R, but reputations are shown on a randomly permuted body (control).
+  A3T   A3 + threshold features (clean_gap, growth): how far the river is from paying off. (option 3)
+  A3V   A3 + view gating: the visible window grows with the agent's own recent cleaning,
+        from ENV_KWARGS view_size_min (default 5) up to obs_size. Run with obs_size > 5. (option 1)
+  A3Vs  like A3V, but the window follows another agent's cleaning (control).
+  A3C   A3 + role recommendation: 2 agents told "clean now", rotating every 100 steps. (option 2)
+  A3CV  A3C + A3V together.
   A2, C1-C3: not implemented yet.
 
 Randomized start pollution is an env setting, not a condition:
@@ -15,17 +21,22 @@ ENV_KWARGS.initial_dirt_fraction_range=[lo,hi].
 """
 import jax.numpy as jnp
 
-from suffix.global_state import TIME_INDEX
+from suffix.global_state import BASE_DIM, TIME_INDEX
 
-IMPLEMENTED = ("A0", "A1", "AZ", "A3", "A3I", "A3R", "A3Rs")
+IMPLEMENTED = ("A0", "A1", "AZ", "A3", "A3I", "A3R", "A3Rs", "A3T", "A3V", "A3Vs", "A3C", "A3CV")
 
 # Env kwargs (socialjax clean_up options) per condition. Missing = all off.
 _ENV_KWARGS = {
     "A3I": {"identity_channels": True},
     "A3R": {"identity_channels": True, "reputation_channels": True},
     "A3Rs": {"identity_channels": True, "reputation_channels": True, "reputation_shuffle": True},
+    "A3V": {"view_gating": True},
+    "A3Vs": {"view_gating": True, "view_gating_shuffle": True},
+    "A3C": {"role_recommendation": True},
+    "A3CV": {"role_recommendation": True, "view_gating": True},
 }
-_ENV_KEYS = ("identity_channels", "reputation_channels", "reputation_shuffle")
+_ENV_KEYS = ("identity_channels", "reputation_channels", "reputation_shuffle",
+             "view_gating", "view_gating_shuffle", "role_recommendation")
 
 
 def check_condition(condition):
@@ -45,12 +56,16 @@ def condition_env_kwargs(condition):
 
 
 def apply_condition(condition, gs):
-    """gs: float32[..., SUFFIX_DIM] true global state. Returns the suffix, same shape."""
-    if condition in ("A3", "A3I", "A3R", "A3Rs"):
+    """gs: float32[..., SUFFIX_DIM] true global state. Returns the suffix:
+    [..., SUFFIX_DIM] for A3T, else the first BASE_DIM values ([..., BASE_DIM])."""
+    if condition == "A3T":
         return gs
+    base = gs[..., :BASE_DIM]
+    if condition in ("A3", "A3I", "A3R", "A3Rs", "A3V", "A3Vs", "A3C", "A3CV"):
+        return base
     if condition == "AZ":
-        return jnp.zeros_like(gs)
+        return jnp.zeros_like(base)
     if condition == "A1":
-        keep = jnp.zeros(gs.shape[-1], dtype=bool).at[TIME_INDEX].set(True)
-        return jnp.where(keep, gs, 0.0)
+        keep = jnp.zeros(BASE_DIM, dtype=bool).at[TIME_INDEX].set(True)
+        return jnp.where(keep, base, 0.0)
     raise NotImplementedError(f"apply_condition: {condition!r}")

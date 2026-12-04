@@ -71,6 +71,10 @@ python scripts/launch.py --env cleanup_suffix --condition A3 --seed 0 --no-gif -
   A3I = one plane per agent ID. A3R = identity + 2 planes with each visible agent's cleaning EMA and eating EMA
   (decay 0.99 per step, zero at reset) on its cell. A3Rs = A3R with reputations shown on a randomly permuted body
   (new permutation each episode; control).
+- Incentive-information conditions (plan `logistics/plans/2026-12-04_incentive_information.md`):
+  A3T = suffix + `clean_gap`, `growth` (distance to the apple threshold). A3V = the visible window grows with the
+  agent's own cleaning EMA (5×5 up to `obs_size`; run with `ENV_KWARGS.obs_size=9`). A3Vs = control (window follows
+  another agent's cleaning). A3C = 2 of 7 agents told "clean now", rotating every 100 steps. A3CV = A3C + A3V.
 - Random start pollution (any condition): `-- ENV_KWARGS.initial_dirt_fraction=null "ENV_KWARGS.initial_dirt_fraction_range=[0.2,0.6]"`.
   The dirt-cell count is drawn uniformly per reset.
 - Longer horizon: `-- GAMMA=0.999` (GAE_LAMBDA stays 0.95).

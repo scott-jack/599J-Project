@@ -50,6 +50,8 @@ class State:
     # Always tracked (zeroed at every reset); shown in obs only with reputation_channels.
     reputation: jnp.ndarray = None
     rep_perm: jnp.ndarray = None
+    # 599J: per-episode rotation order for recommended cleaners (role_recommendation).
+    role_perm: jnp.ndarray = None
 
 
 @chex.dataclass
@@ -218,6 +220,13 @@ class Clean_up(MultiAgentEnv):
         reputation_channels=False,  # 599J: append 2 obs planes: each visible agent's clean / eat EMA on its cell.
         reputation_shuffle=False,  # 599J: control. Reputations shown on a randomly permuted body (new permutation each episode).
         reputation_decay=0.99,  # 599J: EMA decay per step (about a 100-step memory).
+        view_gating=False,  # 599J: information as reward. Visible window grows with the agent's own cleaning EMA.
+        view_size_min=5,  # 599J: visible window (odd) at zero cleaning. Max = obs_size. Cells outside are zeroed.
+        view_gating_tau=0.2,  # 599J: cleaning EMA (dirt cells per step) that earns the full window.
+        view_gating_shuffle=False,  # 599J: control. Window set by another agent's cleaning EMA (rep_perm).
+        role_recommendation=False,  # 599J: orchestrator names role_num_cleaners agents "clean now", rotating every role_shift_len steps.
+        role_num_cleaners=2,
+        role_shift_len=100,
         delayStartOfDirtSpawning=50, # 50
         jit=True,
         
@@ -340,7 +349,22 @@ class Clean_up(MultiAgentEnv):
         self.reputation_shuffle = bool(reputation_shuffle)
         assert not (self.reputation_shuffle and not self.reputation_channels), "reputation_shuffle needs reputation_channels"
         self.reputation_decay = float(reputation_decay)
-        self.n_extra_channels = num_agents * self.identity_channels + 2 * self.reputation_channels
+        # 599J: view gating ("information as reward") and role recommendations.
+        self.view_gating = bool(view_gating)
+        self.view_size_min = int(view_size_min)
+        self.view_gating_tau = float(view_gating_tau)
+        self.view_gating_shuffle = bool(view_gating_shuffle)
+        assert not (self.view_gating_shuffle and not self.view_gating), "view_gating_shuffle needs view_gating"
+        if self.view_gating:
+            assert self.view_size_min % 2 == 1 and obs_size % 2 == 1, "view sizes must be odd"
+            assert 3 <= self.view_size_min < obs_size, f"view_gating needs obs_size ({obs_size}) > view_size_min ({self.view_size_min})"
+        self.view_levels = (obs_size - self.view_size_min) // 2  # number of size steps above the minimum
+        self.role_recommendation = bool(role_recommendation)
+        self.role_num_cleaners = int(role_num_cleaners)
+        self.role_shift_len = int(role_shift_len)
+        assert 1 <= self.role_num_cleaners <= num_agents
+        self.n_extra_channels = (num_agents * self.identity_channels + 2 * self.reputation_channels
+                                 + 1 * self.view_gating + 2 * self.role_recommendation)
 
 
         
@@ -606,6 +630,20 @@ class Clean_up(MultiAgentEnv):
             y = jnp.where(direction == 3, y - (self.OBS_SIZE//2)+1, y)
             return x, y
 
+        def _view_sizes(reputation, rep_perm):
+            """599J: visible window size per agent, from the cleaning EMA (permuted for the control).
+            Sizes go view_size_min, +2, ..., obs_size; the full window needs EMA >= view_gating_tau."""
+            ema = reputation[rep_perm, 0] if self.view_gating_shuffle else reputation[:, 0]
+            frac = jnp.clip(ema / self.view_gating_tau, 0.0, 1.0)
+            k = jnp.floor(frac * self.view_levels + 1e-6)  # full window only at EMA >= tau
+            return (self.view_size_min + 2 * k).astype(jnp.int32)
+
+        def _roles(state):
+            """599J: 1 for agents the orchestrator currently recommends to clean, else 0."""
+            shift = state.inner_t // self.role_shift_len
+            idx = state.role_perm[(shift * self.role_num_cleaners + jnp.arange(self.role_num_cleaners)) % num_agents]
+            return jnp.zeros(num_agents, jnp.int32).at[idx].set(1)
+
         def _get_obs(state: State) -> jnp.ndarray:
             '''
             Obtain the agent's observation of the grid.
@@ -681,7 +719,7 @@ class Clean_up(MultiAgentEnv):
             )
 
             # 599J: optional identity / reputation planes, appended after the stock channels.
-            if self.n_extra_channels:
+            if self.identity_channels or self.reputation_channels:
                 if self.reputation_channels:  # reputations are fractions: the obs must be float
                     grids = grids.astype(jnp.float32)
                 # id_planes[a, i, j, n] = 1 where agent n stands in agent a's view (self included).
@@ -692,7 +730,41 @@ class Clean_up(MultiAgentEnv):
                 if self.reputation_channels:
                     rep_shown = state.reputation[state.rep_perm].astype(grids.dtype)  # [N, 2]
                     extra.append(jnp.einsum("aijn,nk->aijk", id_planes, rep_shown))
-                grids = jnp.concatenate([grids] + extra, axis=-1)
+                if extra:
+                    grids = jnp.concatenate([grids] + extra, axis=-1)
+
+            # 599J: view gating. Zero every cell outside the agent's earned window and add a
+            # "visible" plane. The earned window sits in the full window the same way a native
+            # window of that size would: agent one cell from the near edge, centered sideways.
+            # (Upstream quirk: the agent is 1 row from the top for directions 0/2 and from the
+            # bottom for 1/3, so the agent's own cell is located from the self channel.)
+            if self.view_gating:
+                grids = grids.astype(jnp.float32)
+                O = self.OBS_SIZE
+                sizes = _view_sizes(state.reputation, state.rep_perm)  # [N]
+                self_pos = jnp.argmax(grids[..., len(Items) - 1].reshape(num_agents, -1), axis=-1)
+                sr, sc = self_pos // O, self_pos % O
+                rows = jnp.arange(O)[None, :, None]
+                cols = jnp.arange(O)[None, None, :]
+                near_top = (sr < O // 2)[:, None, None]
+                lo = jnp.where(near_top, sr[:, None, None] - 1, sr[:, None, None] - sizes[:, None, None] + 2)
+                hi = jnp.where(near_top, sr[:, None, None] + sizes[:, None, None] - 2, sr[:, None, None] + 1)
+                visible = ((rows >= lo) & (rows <= hi)
+                           & (jnp.abs(cols - sc[:, None, None]) <= (sizes // 2)[:, None, None])).astype(jnp.float32)
+                grids = jnp.concatenate([grids * visible[..., None], visible[..., None]], axis=-1)
+
+            # 599J: role recommendation planes (private to each agent, not masked):
+            # [recommended to clean now, progress through the current shift].
+            if self.role_recommendation:
+                grids = grids.astype(jnp.float32)
+                roles = _roles(state).astype(jnp.float32)
+                progress = (state.inner_t % self.role_shift_len) / self.role_shift_len
+                shape = grids.shape[:-1]
+                grids = jnp.concatenate([
+                    grids,
+                    jnp.broadcast_to(roles[:, None, None, None], shape + (1,)),
+                    jnp.full(shape + (1,), progress, dtype=jnp.float32),
+                ], axis=-1)
 
             return grids
 
@@ -1270,6 +1342,11 @@ class Clean_up(MultiAgentEnv):
                 "clean_hits": clean_hits.astype(jnp.int32),
                 "apples_eaten": eaten,
                 "rep_clean": rep_c,
+                # view gating / role recommendation (computed for every condition; without the
+                # option on they are what the agent *would* get, a built-in control)
+                "view_size": _view_sizes(rep_seen, state.rep_perm).astype(jnp.float32),
+                "assigned": _roles(state),
+                "clean_hits_assigned": clean_hits.astype(jnp.int32) * _roles(state),
             }
 
             # Occupancy-aware respawn: reborn agents are placed on spawn
@@ -1376,6 +1453,7 @@ class Clean_up(MultiAgentEnv):
                 smooth_rewards=state.smooth_rewards,
                 reputation=state.reputation,
                 rep_perm=state.rep_perm,
+                role_perm=state.role_perm,
             )
 
             # now calculate if done for inner or outer episode
@@ -1519,7 +1597,9 @@ class Clean_up(MultiAgentEnv):
                 reputation=jnp.zeros((num_agents, 2), dtype=jnp.float32),
                 # fold_in leaves the upstream key stream unchanged.
                 rep_perm=(jax.random.permutation(jax.random.fold_in(key, 600), num_agents)
-                          if self.reputation_shuffle else jnp.arange(num_agents)).astype(jnp.int32),
+                          if (self.reputation_shuffle or self.view_gating_shuffle)
+                          else jnp.arange(num_agents)).astype(jnp.int32),
+                role_perm=jax.random.permutation(jax.random.fold_in(key, 602), num_agents).astype(jnp.int32),
             )
 
         def reset(
