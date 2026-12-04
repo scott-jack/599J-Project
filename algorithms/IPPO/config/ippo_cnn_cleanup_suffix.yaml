@@ -7,6 +7,7 @@ defaults:
 
 "ENV_NAME": "clean_up"
 "CONDITION": "A0"           # A0 (no suffix) | A1 (time only) | A3 (true state)
+"suffix_include_spawn_rate": False
 "PARAMETER_SHARING": False  # independent selfish agents: one network per agent
 
 "ENV_KWARGS":
@@ -14,5 +15,7 @@ defaults:
   "num_inner_steps": 1000
   "obs_size": 7                  # project default (upstream 11)
   "initial_dirt_fraction": 0.3   # start pollution below the 0.4 apple threshold (upstream map: 0.47)
+  "randomize_start_pollution": False
+  "start_pollution_max": 0.3
   "cnn": True
   "jit": True

@@ -12,6 +12,8 @@ single_run() or tune() here, passing env-specific strings as kwargs:
             single_run(config, make_train, wandb_name="ippo_cnn_coins")
 """
 import copy
+import json
+from pathlib import Path
 
 import jax
 from omegaconf import OmegaConf
@@ -28,6 +30,8 @@ def single_run(config, make_train, *, wandb_name, evaluate_fn=None):
     (default: the stock evaluate_ippo). GIF_NUM_FRAMES <= 0 skips the GIF.
     """
     config = OmegaConf.to_container(config)
+    resolved_config_path = Path("resolved_config.json")
+    resolved_config_path.write_text(json.dumps(config, indent=2))
     evaluate_fn = evaluate_fn or evaluate
 
     # Reward suffix lets common/individual runs of the same env coexist on disk

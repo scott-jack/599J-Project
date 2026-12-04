@@ -26,6 +26,6 @@ def apply_condition(condition, gs):
     if condition == "A3":
         return gs
     if condition == "A1":
-        keep = jnp.zeros(gs.shape[-1], dtype=bool).at[TIME_INDEX].set(True)
+        keep = jnp.zeros(gs.shape[-1], dtype=bool).at[-1].set(True)
         return jnp.where(keep, gs, 0.0)
     raise NotImplementedError(f"apply_condition: {condition!r}")

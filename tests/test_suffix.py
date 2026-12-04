@@ -89,3 +89,51 @@ def test_suffix_network_uses_suffix(env):
     assert v0.shape == (2,) and pi0.logits.shape == (2, env.action_space().n)
     assert not np.allclose(np.asarray(v0), np.asarray(v1))  # the suffix reaches the critic
     assert not np.allclose(np.asarray(pi0.logits), np.asarray(pi1.logits))  # and the actor
+
+
+def test_flags_off_preserve_reset_and_suffix():
+    default_env = socialjax.make(
+        "clean_up", num_agents=7, num_inner_steps=1000, obs_size=7, initial_dirt_fraction=0.3
+    )
+    explicit_env = socialjax.make(
+        "clean_up",
+        num_agents=7,
+        num_inner_steps=1000,
+        obs_size=7,
+        initial_dirt_fraction=0.3,
+        randomize_start_pollution=False,
+        start_pollution_max=0.3,
+    )
+    key = jax.random.PRNGKey(123)
+    _, default_state = default_env.reset(key)
+    _, explicit_state = explicit_env.reset(key)
+    np.testing.assert_array_equal(default_state.grid, explicit_state.grid)
+    np.testing.assert_array_equal(
+        default_state.potential_dirt_and_dirt_label,
+        explicit_state.potential_dirt_and_dirt_label,
+    )
+    default_gs = make_cleanup_global_state(default_env, include_spawn_rate=False)(default_state)
+    explicit_gs = make_cleanup_global_state(explicit_env, include_spawn_rate=False)(explicit_state)
+    np.testing.assert_array_equal(default_gs, explicit_gs)
+    assert default_gs.shape == (SUFFIX_DIM,)
+
+
+def test_randomized_start_under_jit_vmap():
+    env = socialjax.make(
+        "clean_up",
+        num_agents=7,
+        num_inner_steps=1000,
+        obs_size=7,
+        initial_dirt_fraction=None,
+        randomize_start_pollution=True,
+        start_pollution_max=0.3,
+        jit=True,
+    )
+    gs_fn = jax.jit(jax.vmap(make_cleanup_global_state(env)))
+    keys = jax.random.split(jax.random.PRNGKey(456), 16)
+    _, states = jax.vmap(env.reset)(keys)
+    gs = gs_fn(states)
+    fractions = np.asarray(gs[:, 0])
+    assert np.all(fractions >= 0.0)
+    assert np.all(fractions <= 0.3 + 1e-6)
+    assert len(np.unique(fractions)) > 1

@@ -208,6 +208,8 @@ class Clean_up(MultiAgentEnv):
         thresholdRestoration=0.0,
         dirtSpawnProbability=0.5,
         initial_dirt_fraction=None,  # 599J: None = map default (F cells). Else random dirt at reset, as a fraction of the dirtFraction denominator.
+        randomize_start_pollution=False,
+        start_pollution_max=0.3,
         delayStartOfDirtSpawning=50, # 50
         jit=True,
         
@@ -311,11 +313,18 @@ class Clean_up(MultiAgentEnv):
         self.DIRT = find_positions(nums_map, char_to_int['F'])
         # 599J addition. Same denominator as dirtFraction in step(): dirt-capable cells + river cells.
         self.initial_dirt_count = None
+        self.randomize_start_pollution = randomize_start_pollution
+        self.start_pollution_max = start_pollution_max
+        n_dirt_cells = len(self.POTENTIAL_DIRT) + len(self.DIRT)
+        pollution_denom = n_dirt_cells + len(self.RIVER)
         if initial_dirt_fraction is not None:
-            n_cells = len(self.POTENTIAL_DIRT) + len(self.DIRT)
-            k = int(round(initial_dirt_fraction * (n_cells + len(self.RIVER))))
-            assert 0 <= k <= n_cells, f"initial_dirt_fraction={initial_dirt_fraction} needs {k} dirt cells, only {n_cells} exist"
+            k = int(round(initial_dirt_fraction * pollution_denom))
+            assert 0 <= k <= n_dirt_cells, f"initial_dirt_fraction={initial_dirt_fraction} needs {k} dirt cells, only {n_dirt_cells} exist"
             self.initial_dirt_count = k
+        if randomize_start_pollution:
+            assert 0 <= start_pollution_max <= 1.0
+            max_k = int(jnp.floor(start_pollution_max * pollution_denom))
+            assert max_k <= n_dirt_cells
 
 
         
@@ -1337,7 +1346,11 @@ class Clean_up(MultiAgentEnv):
         ) -> State:
             # One key per draw: reusing one subkey tied the two shuffles and
             # the starting directions together.
-            key, inside_key, pos_key, dir_key = jax.random.split(key, 4)
+            if self.randomize_start_pollution:
+                key, inside_key, pos_key, dir_key, dirt_key = jax.random.split(key, 5)
+            else:
+                key, inside_key, pos_key, dir_key = jax.random.split(key, 4)
+                dirt_key = None
 
             # Find the free spaces in the grid
             grid = jnp.zeros((self.GRID_SIZE_ROW, self.GRID_SIZE_COL), jnp.int16)
@@ -1364,6 +1377,13 @@ class Clean_up(MultiAgentEnv):
                 labels = jnp.where(jnp.arange(n_cells) < self.initial_dirt_count, Items.dirt, Items.potential_dirt).astype(jnp.int16)
                 # fold_in leaves the upstream key stream unchanged.
                 potential_dirt_and_dirt_label = jax.random.permutation(jax.random.fold_in(key, 599), labels)
+            if self.randomize_start_pollution:
+                n_cells = len(potential_dirt_and_dirt)
+                pollution_denom = float(n_cells + len(river))
+                fraction = jax.random.uniform(dirt_key, minval=0.0, maxval=self.start_pollution_max)
+                count = jnp.rint(fraction * pollution_denom).astype(jnp.int32)
+                labels = jnp.where(jnp.arange(n_cells) < count, Items.dirt, Items.potential_dirt).astype(jnp.int16)
+                potential_dirt_and_dirt_label = jax.random.permutation(jax.random.fold_in(dirt_key, 599), labels)
 
 
             # set wall

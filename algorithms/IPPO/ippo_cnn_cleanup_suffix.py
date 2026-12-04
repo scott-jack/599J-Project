@@ -31,7 +31,7 @@ import wandb
 
 from algorithms.utils import ActorCritic, Transition
 from suffix.conditions import apply_condition, check_condition, uses_suffix
-from suffix.global_state import SUFFIX_DIM, SUFFIX_NAMES, make_cleanup_global_state
+from suffix.global_state import SUFFIX_DIM, SUFFIX_NAMES, SUFFIX_NAMES_WITH_SPAWN, make_cleanup_global_state
 from suffix.network import SuffixActorCritic
 
 N_BINS = 10
@@ -53,7 +53,22 @@ def make_train(config):
     assert not config["PARAMETER_SHARING"], "599J runs use separate networks per agent (PARAMETER_SHARING=False)."
 
     raw_env = socialjax.make(config["ENV_NAME"], **config["ENV_KWARGS"])
-    gs_fn = make_cleanup_global_state(raw_env)
+    include_spawn_rate = config.get(
+        "suffix_include_spawn_rate",
+        config.get("SUFFIX_INCLUDE_SPAWN_RATE", False),
+    )
+    gs_fn = make_cleanup_global_state(raw_env, include_spawn_rate=include_spawn_rate)
+    suffix_dim = SUFFIX_DIM + 1 if include_spawn_rate else SUFFIX_DIM
+    suffix_names = SUFFIX_NAMES_WITH_SPAWN if include_spawn_rate else SUFFIX_NAMES
+    print(
+        "[suffix-config]"
+        f" suffix_dim={suffix_dim}"
+        f" condition={condition}"
+        f" randomize_start_pollution={config['ENV_KWARGS'].get('randomize_start_pollution', False)}"
+        f" start_pollution_max={config['ENV_KWARGS'].get('start_pollution_max', 0.3)}"
+        f" suffix_include_spawn_rate={include_spawn_rate}",
+        flush=True,
+    )
     n_agents = raw_env.num_agents
     episode_len = config["ENV_KWARGS"]["num_inner_steps"]
 
@@ -77,7 +92,7 @@ def make_train(config):
     def train(rng):
         network = build_networks(condition, n_agents, env.action_space().n, config["ACTIVATION"])
         init_img = jnp.zeros((1, *obs_shape))
-        init_x = make_agent_obs(condition, init_img, jnp.zeros((1, SUFFIX_DIM)))
+        init_x = make_agent_obs(condition, init_img, jnp.zeros((1, suffix_dim)))
         network_params = []
         for i in range(n_agents):
             rng, _rng = jax.random.split(rng)
@@ -227,19 +242,41 @@ def make_train(config):
             returns = jnp.stack([m["returned_episode_returns"] for m in agent_metrics])
             metric["collective_return"] = returns.sum() / episode_len
             metric["clean_actions_per_agent"] = metric["clean_action_info"] * episode_len
+            metric["cleaning_rate"] = metric["clean_actions_per_agent"] / episode_len
+            return_scale = jnp.abs(returns).mean() + 1e-8
+            gini = jnp.abs(returns[:, None] - returns[None, :]).sum() / (
+                2 * n_agents * n_agents * return_scale
+            )
+            metric["equality"] = 1.0 - gini
+            metric["starting_pollution"] = gs0[..., 0].mean()
             for k in range(n_agents):
                 metric[f"return_agent_{k}"] = returns[k]
 
             pollution = gs_traj[..., 0]  # [NUM_STEPS, NUM_ENVS]
-            for j, name in enumerate(SUFFIX_NAMES):
+            spawn_interpolation = (pollution - raw_env.thresholdDepletion) / (
+                raw_env.thresholdRestoration - raw_env.thresholdDepletion
+            )
+            realized_spawn_probability = jnp.clip(
+                raw_env.maxAppleGrowthRate * jnp.clip(spawn_interpolation, -jnp.inf, 1.0),
+                0.0,
+                raw_env.maxAppleGrowthRate,
+            )
+            metric["spawn_probability"] = realized_spawn_probability.mean()
+            for j, name in enumerate(suffix_names):
                 metric[f"gs_{name}"] = gs_traj[..., j].mean()
             metric["frac_steps_polluted"] = (pollution >= raw_env.thresholdDepletion).mean()
             if log_bins:
                 p_bins = pollution.reshape(N_BINS, -1).mean(axis=1)
                 a_bins = gs_traj[..., 1].reshape(N_BINS, -1).mean(axis=1)
+                s_probability_bins = realized_spawn_probability.reshape(N_BINS, -1).mean(axis=1)
+                spawn_index = 3 if include_spawn_rate else None
+                s_bins = gs_traj[..., spawn_index].reshape(N_BINS, -1).mean(axis=1) if include_spawn_rate else None
                 for k in range(N_BINS):
                     metric[f"pollution_bin_{k}"] = p_bins[k]
                     metric[f"apples_bin_{k}"] = a_bins[k]
+                    metric[f"spawn_probability_bin_{k}"] = s_probability_bins[k]
+                    if include_spawn_rate:
+                        metric[f"spawn_rate_bin_{k}"] = s_bins[k]
 
             metric["update_step"] = update_step
             metric["env_step"] = update_step * config["NUM_STEPS"] * config["NUM_ENVS"]

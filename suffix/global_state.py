@@ -14,6 +14,8 @@ Cleanup vector, in this order (SUFFIX_NAMES):
                      reaches 2 cells ahead, so radius 2 = "can reach the river
                      with the beam after at most a turn". Range [0, 1].
   3 time             inner_t / num_inner_steps. Range [0, 1).
+                     With spawn-rate enabled, entry 3 is normalized spawn rate
+                     and time moves to entry 4.
 """
 import jax.numpy as jnp
 import numpy as np
@@ -24,6 +26,7 @@ SUFFIX_NAMES = ("pollution", "apples", "agents_at_river", "time")
 SUFFIX_DIM = len(SUFFIX_NAMES)
 TIME_INDEX = 3
 RIVER_RADIUS = 2
+SUFFIX_NAMES_WITH_SPAWN = ("pollution", "apples", "agents_at_river", "spawn_rate", "time")
 
 
 def river_zone_mask(env, radius=RIVER_RADIUS):
@@ -42,7 +45,7 @@ def river_zone_mask(env, radius=RIVER_RADIUS):
     return zone
 
 
-def make_cleanup_global_state(env):
+def make_cleanup_global_state(env, include_spawn_rate=False):
     """Return global_state(env_state) -> float32[SUFFIX_DIM] for a raw (unwrapped) Cleanup env."""
     n_dirt_capable = len(env.POTENTIAL_DIRT) + len(env.DIRT)
     pollution_denom = float(n_dirt_capable + len(env.RIVER))
@@ -57,6 +60,17 @@ def make_cleanup_global_state(env):
         apples = jnp.sum(state.grid[apple_locs[:, 0], apple_locs[:, 1]] == Items.apple) / n_apple_cells
         at_river = jnp.mean(zone[state.agent_locs[:, 0], state.agent_locs[:, 1]].astype(jnp.float32))
         t = state.inner_t / episode_len
+        if include_spawn_rate:
+            interpolation = (pollution - env.thresholdDepletion) / (
+                env.thresholdRestoration - env.thresholdDepletion
+            )
+            spawn_probability = env.maxAppleGrowthRate * jnp.clip(interpolation, -jnp.inf, 1.0)
+            spawn_rate = jnp.where(
+                env.maxAppleGrowthRate > 0,
+                jnp.clip(spawn_probability / env.maxAppleGrowthRate, 0.0, 1.0),
+                0.0,
+            )
+            return jnp.stack([pollution, apples, at_river, spawn_rate, t]).astype(jnp.float32)
         return jnp.stack([pollution, apples, at_river, t]).astype(jnp.float32)
 
     return global_state
