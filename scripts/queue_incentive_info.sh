@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SUPERSEDED by scripts/queue_observed_orchestrator.sh (2026-12-04): view gating was dropped (an
+# orchestrator cannot widen a robot's sensors) and the suffix is now built only from what agents saw.
 # Queue for logistics/plans/2026-12-04_incentive_information.md.
 # Options 1-3 ("information that gives a reason to clean"), all with restricted vision (5x5 base view),
 # random start pollution U[0.2, 0.6], gamma 0.999, 3e8 steps, seed 0, 7 agents.

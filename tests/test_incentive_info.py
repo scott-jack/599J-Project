@@ -54,7 +54,10 @@ def test_threshold_features():
 
 def test_suffix_dims_per_condition():
     gs = jnp.ones((3, SUFFIX_DIM))
-    assert apply_condition("A3T", gs).shape == (3, SUFFIX_DIM)
+    assert apply_condition("A3T", gs).shape == (3, 6)
+    assert apply_condition("A3oT", gs).shape == (3, 8)
+    for c in ("A3o", "A3oP", "A3oPg", "A3oPgs", "A3oC"):
+        assert apply_condition(c, gs).shape == (3, 6), c
     for c in ("A1", "AZ", "A3", "A3R", "A3V", "A3C", "A3CV"):
         assert apply_condition(c, gs).shape == (3, BASE_DIM), c
 

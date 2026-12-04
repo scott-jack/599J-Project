@@ -53,7 +53,7 @@ The smoke budget with 7 agents is slow on CPU (about 35 minutes on an M-series M
 
 Run directory names include time and host, so teammates can write to the same Drive folder in parallel without clashes.
 
-## Project runs: Cleanup with the suffix (conditions A0, A1, AZ, A3, A3I, A3R, A3Rs)
+## Project runs: Cleanup with the suffix (conditions A0, A1, AZ, A3, A3I, A3R, A3Rs, A3T, A3C, A3o*)
 
 All project conditions run through one entry point, so they share one code path:
 `--env cleanup_suffix` (`algorithms/IPPO/ippo_cnn_cleanup_suffix.py`, config `ippo_cnn_cleanup_suffix.yaml`).
@@ -75,6 +75,15 @@ python scripts/launch.py --env cleanup_suffix --condition A3 --seed 0 --no-gif -
   A3T = suffix + `clean_gap`, `growth` (distance to the apple threshold). A3V = the visible window grows with the
   agent's own cleaning EMA (5×5 up to `obs_size`; run with `ENV_KWARGS.obs_size=9`). A3Vs = control (window follows
   another agent's cleaning). A3C = 2 of 7 agents told "clean now", rotating every 100 steps. A3CV = A3C + A3V.
+  A3V / A3Vs / A3CV are dropped from the plan (an orchestrator cannot widen a robot's sensors) but still run.
+- **A3 is an all-knowing orchestrator**: its suffix comes from the true global state. Observed-only conditions
+  (plan `logistics/plans/2026-12-04_observed_orchestrator.md`, queue `scripts/queue_observed_orchestrator.sh`)
+  build everything from what the agents saw: the env keeps an orchestrator memory (`seen_item`, `seen_t`: the
+  union of the agents' views, last-seen contents per cell; cells seen in the last 50 steps count as current).
+  A3o = suffix `[o_pollution, o_apples, agents_at_river, time, o_river_cov, o_orchard_cov]`. A3oP = + apple pointer
+  (4 planes: access, has_target, egocentric offset to the nearest recently seen apple). A3oPg = pointer only while
+  the agent's own cleaning EMA ≥ 0.1. A3oPgs = access set by another agent's cleaning (control). A3oC = + roles.
+  A3oT = + `o_clean_gap`, `o_growth`.
 - Random start pollution (any condition): `-- ENV_KWARGS.initial_dirt_fraction=null "ENV_KWARGS.initial_dirt_fraction_range=[0.2,0.6]"`.
   The dirt-cell count is drawn uniformly per reset.
 - Longer horizon: `-- GAMMA=0.999` (GAE_LAMBDA stays 0.95).
@@ -85,12 +94,14 @@ python scripts/launch.py --env cleanup_suffix --condition A3 --seed 0 --no-gif -
   (mean per tenth of the episode), `frac_steps_polluted`, `return_agent_<k>`. Per-agent metrics are means over agents.
   Also: `clean_hits_per_agent` (dirt cells cleaned), `zap_actions_per_agent`, `zap_hits_per_episode`,
   `zap_hit_low_rep_share` (hits on agents below the median true cleaning EMA / hits below + above, ties excluded),
-  `zap_hit_river_share`, `equality` (1 − Gini of agent returns), `start_pollution`.
+  `zap_hit_river_share`, `equality` (1 − Gini of agent returns), `start_pollution`, `pointer_access_rate`
+  (share of agent-steps with own cleaning EMA ≥ 0.1, logged for every condition), `o_pollution_abs_err`,
+  `gs_o_*` (observed-only estimates).
   **`zap_hit_low_rep_share` is not 0.5 under indiscriminate zapping** (untrained policies give about 0.56–0.60,
   because the cleaning EMA correlates with position). Compare A3R with its controls (A3Rs, A3I), not with 0.5.
 - Diagnostics from checkpoints: `PYTHONPATH=. python scripts/diag_rollout.py <run_dir> [...] [--ablations]`
   (reads condition and env settings from the run's Hydra config).
-- Unit tests: `python -m pytest tests/test_suffix.py tests/test_reputation.py` (needs `pytest`, not in requirements).
+- Unit tests: `python -m pytest tests` (needs `pytest`, not in requirements).
 
 ## Plotting without W&B
 

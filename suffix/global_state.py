@@ -20,6 +20,18 @@ Cleanup vector, in this order (SUFFIX_NAMES):
                      dirt <= 66 cells. max(0, dirt - 66) / (147 - 66). 0 = apples can grow.
   5 growth           current apple growth chance per empty apple cell, / its max (0.05):
                      clip((0.4 - pollution) / 0.4, 0, 1). The env's own regrowth formula.
+  -- observed-only estimates ("o" conditions: the orchestrator knows only what the agents saw) --
+  Built from the env's orchestrator memory (state.seen_item / seen_t: the union of the agents'
+  views, last-seen contents per cell). A cell counts as current if seen in the last
+  env.orchestrator_recent_steps (K = 50) steps. agents_at_river and time need no estimate:
+  agents report their own positions, and the clock is shared.
+  6 o_pollution      share of recently seen dirt-capable cells that are dirty, * 147/167
+                     (same scale as pollution). 0 when none was seen recently.
+  7 o_apples         share of recently seen apple-capable cells holding an apple. 0 if none seen.
+  8 o_river_cov      share of dirt-capable cells seen in the last K steps (reliability of 6).
+  9 o_orchard_cov    share of apple-capable cells seen in the last K steps (reliability of 7).
+  10 o_clean_gap     like clean_gap, from o_pollution.
+  11 o_growth        like growth, from o_pollution.
 The A0-A3 conditions use only the first BASE_DIM = 4 values, so their networks are unchanged.
 """
 import jax.numpy as jnp
@@ -27,7 +39,8 @@ import numpy as np
 
 from socialjax.environments.cleanup.clean_up import Items
 
-SUFFIX_NAMES = ("pollution", "apples", "agents_at_river", "time", "clean_gap", "growth")
+SUFFIX_NAMES = ("pollution", "apples", "agents_at_river", "time", "clean_gap", "growth",
+                "o_pollution", "o_apples", "o_river_cov", "o_orchard_cov", "o_clean_gap", "o_growth")
 SUFFIX_DIM = len(SUFFIX_NAMES)  # full vector; most conditions use the first BASE_DIM
 BASE_DIM = 4
 TIME_INDEX = 3
@@ -62,6 +75,8 @@ def make_cleanup_global_state(env):
     # Largest dirt count at which apples still grow: dirt / denom < thr.
     max_ok_dirt = int(np.ceil(thr * pollution_denom) - 1)
     gap_denom = float(max(n_dirt_capable - max_ok_dirt, 1))
+    dirt_cells = jnp.asarray(np.concatenate([np.asarray(env.POTENTIAL_DIRT), np.asarray(env.DIRT)]).reshape(-1, 2))
+    K = int(env.orchestrator_recent_steps)
 
     def global_state(state):
         dirt = jnp.sum(state.potential_dirt_and_dirt_label == Items.dirt)
@@ -71,6 +86,19 @@ def make_cleanup_global_state(env):
         t = state.inner_t / episode_len
         clean_gap = jnp.maximum(dirt - max_ok_dirt, 0) / gap_denom
         growth = jnp.clip((thr - pollution) / thr, 0.0, 1.0)
-        return jnp.stack([pollution, apples, at_river, t, clean_gap, growth]).astype(jnp.float32)
+        # observed-only estimates (orchestrator memory)
+        recent = state.seen_t >= state.inner_t - K
+        d_rec = recent[dirt_cells[:, 0], dirt_cells[:, 1]]
+        d_dirty = d_rec & (state.seen_item[dirt_cells[:, 0], dirt_cells[:, 1]] == Items.dirt)
+        a_rec = recent[apple_locs[:, 0], apple_locs[:, 1]]
+        a_apple = a_rec & (state.seen_item[apple_locs[:, 0], apple_locs[:, 1]] == Items.apple)
+        o_pollution = d_dirty.sum() / jnp.maximum(d_rec.sum(), 1) * (n_dirt_capable / pollution_denom)
+        o_apples = a_apple.sum() / jnp.maximum(a_rec.sum(), 1)
+        o_river_cov = d_rec.mean()
+        o_orchard_cov = a_rec.mean()
+        o_clean_gap = jnp.maximum(o_pollution * pollution_denom - max_ok_dirt, 0) / gap_denom
+        o_growth = jnp.clip((thr - o_pollution) / thr, 0.0, 1.0)
+        return jnp.stack([pollution, apples, at_river, t, clean_gap, growth,
+                          o_pollution, o_apples, o_river_cov, o_orchard_cov, o_clean_gap, o_growth]).astype(jnp.float32)
 
     return global_state

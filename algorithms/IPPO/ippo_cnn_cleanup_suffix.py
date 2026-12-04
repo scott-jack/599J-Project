@@ -1,7 +1,8 @@
 """
 599J: IPPO on Cleanup with an optional global-state suffix (conditions in suffix/conditions.py:
 A0, A1, AZ, A3, identity / reputation A3I, A3R, A3Rs, threshold features A3T,
-view gating A3V, A3Vs, role recommendation A3C, A3CV).
+view gating A3V, A3Vs, role recommendation A3C, A3CV; observed-only orchestrator A3o, A3oP,
+A3oPg, A3oPgs, A3oC, A3oT).
 
 Based on algorithms/IPPO/ippo_cnn_cleanup.py (stock). Differences, all on purpose:
   1. CONDITION selects the suffix (suffix/conditions.py). A0 uses the stock
@@ -32,6 +33,10 @@ Based on algorithms/IPPO/ippo_cnn_cleanup.py (stock). Differences, all on purpos
        clean_rate_assigned, clean_rate_unassigned   dirt cells per step while (not) recommended
                                 to clean. Without role_recommendation the roles are still drawn
                                 but hidden, so the two rates should match (built-in control).
+       pointer_access_rate      share of agent-steps with own cleaning EMA >= pointer_tau (the
+                                apple pointer access an agent has / would have; any condition)
+       o_pollution_abs_err      |observed-only pollution estimate - true pollution|, mean
+       gs_o_*                   observed-only estimates (orchestrator memory), mean
 Rewards are not changed.
 """
 import jax
@@ -270,12 +275,15 @@ def make_train(config):
             metric["clean_rate_assigned"] = metric["clean_hits_assigned"] / (metric["assigned"] + 1e-8)
             metric["clean_rate_unassigned"] = (metric["clean_hits"] - metric["clean_hits_assigned"]) / (
                 1.0 - metric["assigned"] + 1e-8)
+            metric["pointer_access_rate"] = metric["pointer_access"]
             for k in range(n_agents):
                 metric[f"return_agent_{k}"] = returns[k]
 
             pollution = gs_traj[..., 0]  # [NUM_STEPS, NUM_ENVS]
             for j, name in enumerate(SUFFIX_NAMES):
                 metric[f"gs_{name}"] = gs_traj[..., j].mean()
+            metric["o_pollution_abs_err"] = jnp.abs(
+                gs_traj[..., SUFFIX_NAMES.index("o_pollution")] - pollution).mean()
             metric["frac_steps_polluted"] = (pollution >= raw_env.thresholdDepletion).mean()
             if log_bins:
                 metric["start_pollution"] = pollution[0].mean()  # rollout step 0 = episode step 0

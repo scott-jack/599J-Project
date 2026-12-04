@@ -52,6 +52,10 @@ class State:
     rep_perm: jnp.ndarray = None
     # 599J: per-episode rotation order for recommended cleaners (role_recommendation).
     role_perm: jnp.ndarray = None
+    # 599J: orchestrator memory, built only from what the agents saw (union of their
+    # views): last-seen item per map cell and the step it was last seen (-1e6 = never).
+    seen_item: jnp.ndarray = None
+    seen_t: jnp.ndarray = None
 
 
 @chex.dataclass
@@ -227,6 +231,11 @@ class Clean_up(MultiAgentEnv):
         role_recommendation=False,  # 599J: orchestrator names role_num_cleaners agents "clean now", rotating every role_shift_len steps.
         role_num_cleaners=2,
         role_shift_len=100,
+        orchestrator_recent_steps=50,  # 599J: orchestrator treats cells seen in the last K steps as current.
+        apple_pointer=False,  # 599J: orchestrator sends each agent the egocentric offset to the nearest recently seen apple.
+        pointer_gating=False,  # 599J: send it only while the agent's own cleaning EMA >= pointer_tau.
+        pointer_tau=0.1,
+        pointer_shuffle=False,  # 599J: control. Access set by another agent's cleaning EMA (rep_perm).
         delayStartOfDirtSpawning=50, # 50
         jit=True,
         
@@ -363,8 +372,16 @@ class Clean_up(MultiAgentEnv):
         self.role_num_cleaners = int(role_num_cleaners)
         self.role_shift_len = int(role_shift_len)
         assert 1 <= self.role_num_cleaners <= num_agents
+        self.orchestrator_recent_steps = int(orchestrator_recent_steps)
+        self.apple_pointer = bool(apple_pointer)
+        self.pointer_gating = bool(pointer_gating)
+        self.pointer_tau = float(pointer_tau)
+        self.pointer_shuffle = bool(pointer_shuffle)
+        assert not (self.pointer_gating and not self.apple_pointer), "pointer_gating needs apple_pointer"
+        assert not (self.pointer_shuffle and not self.pointer_gating), "pointer_shuffle needs pointer_gating"
+        self.pointer_scale = float(max(self.GRID_SIZE_ROW, self.GRID_SIZE_COL))
         self.n_extra_channels = (num_agents * self.identity_channels + 2 * self.reputation_channels
-                                 + 1 * self.view_gating + 2 * self.role_recommendation)
+                                 + 1 * self.view_gating + 2 * self.role_recommendation + 4 * self.apple_pointer)
 
 
         
@@ -644,6 +661,53 @@ class Clean_up(MultiAgentEnv):
             idx = state.role_perm[(shift * self.role_num_cleaners + jnp.arange(self.role_num_cleaners)) % num_agents]
             return jnp.zeros(num_agents, jnp.int32).at[idx].set(1)
 
+        def _seen_mask(agent_locs):
+            """599J: bool[R, C], map cells inside any agent's view window (what the agents report)."""
+            x0, y0 = jax.vmap(_get_obs_point)(agent_locs)
+            x0, y0 = x0 - self.PADDING, y0 - self.PADDING  # top-left corner in map coordinates
+            rows = jnp.arange(self.GRID_SIZE_ROW)[None, :]
+            cols = jnp.arange(self.GRID_SIZE_COL)[None, :]
+            in_r = (rows >= x0[:, None]) & (rows < x0[:, None] + self.OBS_SIZE)  # [N, R]
+            in_c = (cols >= y0[:, None]) & (cols < y0[:, None] + self.OBS_SIZE)  # [N, C]
+            return jnp.any(in_r[:, :, None] & in_c[:, None, :], axis=0)
+
+        def _update_memory(state):
+            """599J: write what the agents see now into the orchestrator memory. Cells with an
+            agent on them are skipped (the item underneath is hidden)."""
+            seen = _seen_mask(state.agent_locs) & (state.grid < len(Items))
+            return state.replace(
+                seen_item=jnp.where(seen, state.grid, state.seen_item).astype(jnp.int16),
+                seen_t=jnp.where(seen, state.inner_t, state.seen_t).astype(jnp.int32),
+            )
+
+        def _pointer_access(reputation, rep_perm):
+            """599J: 1 where the orchestrator sends the apple pointer (own cleaning EMA >= tau,
+            another agent's for the shuffle control). Computed for every condition (control)."""
+            ema = reputation[rep_perm, 0] if self.pointer_shuffle else reputation[:, 0]
+            return (ema >= self.pointer_tau).astype(jnp.float32)
+
+        def _apple_pointer(state):
+            """599J: [N, 4] = (access, has_target, rows, cols). (rows, cols) is the offset from the
+            agent to the nearest apple seen in the last K steps (by any agent; Manhattan distance),
+            in the agent's egocentric obs frame, / max(map rows, cols). Zero without access."""
+            cells = jnp.asarray(self.POTENTIAL_APPLE)  # [A, 2]
+            recent = state.seen_t[cells[:, 0], cells[:, 1]] >= state.inner_t - self.orchestrator_recent_steps
+            valid = recent & (state.seen_item[cells[:, 0], cells[:, 1]] == Items.apple)  # [A]
+            d = cells[None, :, :].astype(jnp.int32) - state.agent_locs[:, None, :2].astype(jnp.int32)  # [N, A, 2]
+            dist = jnp.where(valid[None], jnp.abs(d).sum(-1), 10 ** 6)
+            j = jnp.argmin(dist, axis=1)
+            dr, dc = d[jnp.arange(num_agents), j, 0], d[jnp.arange(num_agents), j, 1]
+            # Same rotation as rotate_grid (rot90 k = direction): a cell at offset (dr, dc) moves to
+            # k=1: (-dc, dr), k=2: (-dr, -dc), k=3: (dc, -dr).
+            direction = state.agent_locs[:, 2]
+            er = jnp.select([direction == 0, direction == 1, direction == 2], [dr, -dc, -dr], dc)
+            ec = jnp.select([direction == 0, direction == 1, direction == 2], [dc, dr, -dc], -dr)
+            has = jnp.any(valid).astype(jnp.float32) * jnp.ones(num_agents)
+            access = (_pointer_access(state.reputation, state.rep_perm) if self.pointer_gating
+                      else jnp.ones(num_agents, jnp.float32))
+            show = access * has
+            return jnp.stack([access, show, show * er / self.pointer_scale, show * ec / self.pointer_scale], -1)
+
         def _get_obs(state: State) -> jnp.ndarray:
             '''
             Obtain the agent's observation of the grid.
@@ -765,6 +829,14 @@ class Clean_up(MultiAgentEnv):
                     jnp.broadcast_to(roles[:, None, None, None], shape + (1,)),
                     jnp.full(shape + (1,), progress, dtype=jnp.float32),
                 ], axis=-1)
+
+            # 599J: apple pointer planes (private, constant over the image): access, has_target,
+            # egocentric row / col offset to the nearest recently seen apple.
+            if self.apple_pointer:
+                grids = grids.astype(jnp.float32)
+                ptr = _apple_pointer(state)  # [N, 4]
+                grids = jnp.concatenate(
+                    [grids, jnp.broadcast_to(ptr[:, None, None, :], grids.shape[:-1] + (4,))], axis=-1)
 
             return grids
 
@@ -1347,6 +1419,8 @@ class Clean_up(MultiAgentEnv):
                 "view_size": _view_sizes(rep_seen, state.rep_perm).astype(jnp.float32),
                 "assigned": _roles(state),
                 "clean_hits_assigned": clean_hits.astype(jnp.int32) * _roles(state),
+                # apple-pointer access the agent would have (own EMA >= pointer_tau), any condition
+                "pointer_access": _pointer_access(new_rep, state.rep_perm),
             }
 
             # Occupancy-aware respawn: reborn agents are placed on spawn
@@ -1454,6 +1528,8 @@ class Clean_up(MultiAgentEnv):
                 reputation=state.reputation,
                 rep_perm=state.rep_perm,
                 role_perm=state.role_perm,
+                seen_item=state.seen_item,
+                seen_t=state.seen_t,
             )
 
             # now calculate if done for inner or outer episode
@@ -1476,6 +1552,7 @@ class Clean_up(MultiAgentEnv):
             # done = [reset_outer for _ in self.agents]
             done["__all__"] = reset_outer
 
+            state = _update_memory(state)  # 599J: after the reset choice, before the obs
             obs = _get_obs(state)
             rewards = jnp.where(
                 reset_inner,
@@ -1597,15 +1674,17 @@ class Clean_up(MultiAgentEnv):
                 reputation=jnp.zeros((num_agents, 2), dtype=jnp.float32),
                 # fold_in leaves the upstream key stream unchanged.
                 rep_perm=(jax.random.permutation(jax.random.fold_in(key, 600), num_agents)
-                          if (self.reputation_shuffle or self.view_gating_shuffle)
+                          if (self.reputation_shuffle or self.view_gating_shuffle or self.pointer_shuffle)
                           else jnp.arange(num_agents)).astype(jnp.int32),
                 role_perm=jax.random.permutation(jax.random.fold_in(key, 602), num_agents).astype(jnp.int32),
+                seen_item=jnp.zeros((self.GRID_SIZE_ROW, self.GRID_SIZE_COL), jnp.int16),
+                seen_t=jnp.full((self.GRID_SIZE_ROW, self.GRID_SIZE_COL), -10 ** 6, jnp.int32),
             )
 
         def reset(
             key: jnp.ndarray
         ) -> Tuple[jnp.ndarray, State]:
-            state = _reset_state(key)
+            state = _update_memory(_reset_state(key))
             obs = _get_obs(state)
             return obs, state
         

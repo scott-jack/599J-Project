@@ -1,5 +1,8 @@
 # Plan, 2026-12-04: information that gives selfish agents a reason to clean (options 1–3)
 
+> **Superseded by `2026-12-04_observed_orchestrator.md`.** View gating was dropped (an orchestrator cannot widen a
+> robot's sensors), and the orchestrator now knows only what the agents saw. Not run.
+
 Owner: Caleb (and their agent). Written for agents and teammates. Read first: `logistics/HANDOFF.md`,
 `logistics/plans/2026-12-03_reputation_and_ablations.md` (the previous block and its results).
 Branch: `reputation-ablations`. Queue: `scripts/queue_incentive_info.sh`.
