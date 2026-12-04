@@ -1,30 +1,65 @@
-"""Per-episode diagnostics for the pilot checkpoints (A0, A3), plus suffix ablations for A3.
+"""Per-episode diagnostics for trained Cleanup runs (any condition), plus optional suffix ablations.
 
-Run from the repo root on a GPU machine:
-  PYTHONPATH=. python scripts/diag_rollout.py <A0_run_dir> <A3_run_dir>
-The config below (7 agents, 7x7 view, start pollution 0.3) must match the training runs.
+Run from the repo root on a GPU machine (CPU works, slowly):
+  PYTHONPATH=. python scripts/diag_rollout.py <run_dir> [<run_dir> ...] [--ablations] [--episodes 128]
+
+Each run's env settings (num_agents, obs_size, start pollution or its random range) and
+CONDITION are read from <run_dir>/hydra/.hydra/config.yaml, so the rollouts match training.
+The condition's extra obs planes (A3I / A3R / A3Rs) come from suffix.conditions.condition_env_kwargs.
+--initial-dirt-fraction X overrides the start pollution (e.g. to test a policy off its training start).
+
+Printed per run:
+  - first step with pollution >= 0.4, and whether pollution ever goes back below 0.4 after that
+  - share of episodes with pollution < 0.4 at some step after step 100 (criterion 2)
+  - apples eaten, overall and after step 100 (criterion 3)
+  - per phase (0-100, 100-300, 300-999): near-river share, clean-action rate (criterion 1),
+    clean hits, zap rate, pollution
+  - zap targeting: hits on below- vs above-median cleaning-EMA agents, and on river-zone agents
+  - with a random start range: the clean-action rate (steps 0-100) by start-pollution bin
+--ablations (suffix conditions only): reruns with one suffix input held fixed.
 """
-import sys, glob
-import jax, jax.numpy as jnp, numpy as np
+import argparse
+import glob
+import os
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from omegaconf import OmegaConf
+
 import socialjax
 from algorithms.utils.io_utils import load_params
 from algorithms.IPPO.ippo_cnn_cleanup_suffix import build_networks, make_agent_obs
+from suffix.conditions import apply_condition, condition_env_kwargs, uses_suffix
 from suffix.global_state import make_cleanup_global_state, river_zone_mask
-from suffix.conditions import uses_suffix
-from socialjax.environments.cleanup.clean_up import Items, Actions
+from socialjax.environments.cleanup.clean_up import Actions, Items
 
-N_ENVS, T = 128, 999
-env = socialjax.make("clean_up", num_agents=7, num_inner_steps=1000, obs_size=7, initial_dirt_fraction=0.3, cnn=True, jit=True)
-gs_fn = make_cleanup_global_state(env)
-apple_locs = jnp.asarray(env.POTENTIAL_APPLE)
+T = 999
+PHASES = [(0, 100), (100, 300), (300, T)]
 
 
-def load(run_dir):
-    return [load_params(f"{run_dir}/checkpoints/individual/clean_up_seed0_reward_individual_{i}.pkl") for i in range(7)]
+def load_run(run_dir, dirt_override=None):
+    cfg = OmegaConf.to_container(OmegaConf.load(os.path.join(run_dir, "hydra", ".hydra", "config.yaml")))
+    cond = cfg.get("CONDITION", "A0")
+    kw = dict(cfg["ENV_KWARGS"])
+    kw.update(condition_env_kwargs(cond) if uses_suffix(cond) else {})
+    if dirt_override is not None:
+        kw["initial_dirt_fraction"], kw["initial_dirt_fraction_range"] = dirt_override, None
+    kw = {k: v for k, v in kw.items() if v is not None or k == "initial_dirt_fraction"}
+    env = socialjax.make(cfg["ENV_NAME"], **kw)
+    n = env.num_agents
+    files = sorted(glob.glob(os.path.join(run_dir, "checkpoints", "individual", "*_[0-9]*.pkl")),
+                   key=lambda f: int(f.rsplit("_", 1)[1].split(".")[0]))
+    assert len(files) == n, f"{run_dir}: expected {n} agent checkpoints, found {len(files)}"
+    return cond, env, [load_params(f) for f in files]
 
 
-def rollout(cond, params, suffix_override=None, seed=0):
-    nets = build_networks(cond, 7, env.action_space().n, "relu")
+def rollout(cond, env, params, n_envs, suffix_override=None, seed=0):
+    n = env.num_agents
+    nets = build_networks(cond, n, env.action_space().n, "relu")
+    gs_fn = make_cleanup_global_state(env)
+    apple_locs = jnp.asarray(env.POTENTIAL_APPLE)
+    zone = jnp.asarray(river_zone_mask(env))
 
     def one_env(key):
         key, k0 = jax.random.split(key)
@@ -33,54 +68,94 @@ def rollout(cond, params, suffix_override=None, seed=0):
         def step(carry, _):
             obs, state, key = carry
             gs = gs_fn(state)
-            suf = gs
+            suf = apply_condition(cond, gs) if uses_suffix(cond) else None
             if suffix_override is not None:
                 idx, val = suffix_override
                 suf = suf.at[idx].set(val)
             acts = []
-            for i in range(7):
+            for i in range(n):
                 key, ka = jax.random.split(key)
-                o = make_agent_obs(cond, obs[i][None], suf[None] if uses_suffix(cond) else None)
+                o = make_agent_obs(cond, obs[i][None], suf[None] if suf is not None else None)
                 pi, _ = nets[i].apply(params[i], o)
                 acts.append(pi.sample(seed=ka).squeeze())
             key, ks = jax.random.split(key)
             obs2, state2, rew, done, info = env.step(ks, state, acts)
-            n_apples_before = jnp.sum(state.grid[apple_locs[:, 0], apple_locs[:, 1]] == Items.apple)
-            out = dict(pollution=gs[0], at_river=gs[2], apples=n_apples_before,
-                       clean=jnp.mean(jnp.stack(acts) == Actions.zap_clean),
-                       reward=jnp.sum(jnp.stack([rew[i] for i in range(7)])))
+            acts = jnp.stack(acts)
+            zapped = info["zapped"]
+            out = dict(
+                pollution=gs[0], at_river=gs[2],
+                apples=jnp.sum(state.grid[apple_locs[:, 0], apple_locs[:, 1]] == Items.apple),
+                clean=jnp.mean(acts == Actions.zap_clean),
+                zap=jnp.mean(acts == Actions.zap_forward),
+                clean_hits=jnp.sum(info["clean_hits"]),
+                eaten=jnp.sum(info["apples_eaten"]),
+                zapped=jnp.sum(zapped),
+                zapped_low=jnp.sum(info["zapped_low_rep"]),
+                zapped_high=jnp.sum(info["zapped_high_rep"]),
+                zapped_river=jnp.sum(zapped * zone[state2.agent_locs[:, 0], state2.agent_locs[:, 1]]),
+            )
             return (obs2, state2, key), out
 
         _, out = jax.lax.scan(step, (obs, state, key), None, length=T)
         return out
 
-    keys = jax.random.split(jax.random.PRNGKey(1000 + seed), N_ENVS)
-    return jax.tree.map(np.asarray, jax.jit(jax.vmap(one_env))(keys))  # each [N_ENVS, T]
+    keys = jax.random.split(jax.random.PRNGKey(1000 + seed), n_envs)
+    return jax.tree.map(np.asarray, jax.jit(jax.vmap(one_env))(keys))  # each [n_envs, T]
 
 
-def report(name, o):
+def report(name, o, n_agents, thr=0.4):
     p = o["pollution"]
-    first_cross = np.argmax(p >= 0.4, axis=1)  # first step at/above threshold
+    first_cross = np.argmax(p >= thr, axis=1)
+    never = ~(p >= thr).any(axis=1)
     late = np.arange(T)[None, :] > (first_cross[:, None] + 20)
-    below_late = (p < 0.4) & late
-    eps_recover = np.mean(below_late.any(axis=1))
-    rew_late = np.where(late, o["reward"], 0).sum(1)
-    rew_all = o["reward"].sum(1)
-    L = np.arange(T) >= 300
+    eps_recover = np.mean(((p < thr) & late & ~never[:, None]).any(axis=1))
+    after100 = np.arange(T)[None, :] > 100
+    crit2 = np.mean(((p < thr) & after100).any(axis=1))
     print(f"\n== {name}")
-    print(f"  first step pollution>=0.4: mean {first_cross.mean():.0f} (min {first_cross.min()}, max {first_cross.max()})")
-    print(f"  episodes that EVER go back below 0.4 after that: {eps_recover*100:.1f}%  ({below_late.sum()} env-steps total)")
-    print(f"  min pollution after step 300, over all episodes: {p[:, L].min():.3f}; mean {p[:, L].mean():.3f}")
-    print(f"  apples eaten per episode (all agents): {rew_all.mean():.0f}; after first crossing+20: {rew_late.mean():.2f}")
-    print(f"  apples on map after step 300: max {o['apples'][:, L].max()}  mean {o['apples'][:, L].mean():.3f}")
-    for a, b in [(0, 100), (100, 300), (300, 999)]:
-        print(f"  steps {a:3d}-{b:3d}: at_river {o['at_river'][:, a:b].mean():.3f}  clean-action rate {o['clean'][:, a:b].mean():.3f}  pollution {p[:, a:b].mean():.3f}")
+    print(f"  start pollution: mean {p[:, 0].mean():.3f} (min {p[:, 0].min():.3f}, max {p[:, 0].max():.3f})")
+    print(f"  first step pollution>={thr}: mean {first_cross[~never].mean() if (~never).any() else float('nan'):.0f}; "
+          f"episodes never above: {never.mean()*100:.1f}%")
+    print(f"  episodes that go back below {thr} after the first crossing (+20 steps): {eps_recover*100:.1f}%")
+    print(f"  [crit 2] episodes with pollution < {thr} at some step after step 100: {crit2*100:.1f}%")
+    print(f"  [crit 3] apples eaten per episode (all agents): {o['eaten'].sum(1).mean():.1f}; "
+          f"after step 100: {o['eaten'][:, 101:].sum(1).mean():.1f}")
+    for a, b in PHASES:
+        s = slice(a, b)
+        print(f"  steps {a:3d}-{b:3d}: at_river {o['at_river'][:, s].mean():.3f}  clean-action rate {o['clean'][:, s].mean():.3f}"
+              f"  clean hits/agent {o['clean_hits'][:, s].sum(1).mean() / n_agents:.1f}  zap rate {o['zap'][:, s].mean():.3f}"
+              f"  pollution {p[:, s].mean():.3f}")
+    hits, low, high = o["zapped"].sum(), o["zapped_low"].sum(), o["zapped_high"].sum()
+    print(f"  zap hits per episode: {o['zapped'].sum(1).mean():.1f}; low-rep share {low / max(low + high, 1):.3f} "
+          f"(compare with the control runs, not 0.5); river-zone share {o['zapped_river'].sum() / max(hits, 1):.3f}")
+    if p[:, 0].max() - p[:, 0].min() > 0.05:
+        bins = np.linspace(p[:, 0].min(), p[:, 0].max() + 1e-6, 5)
+        idx = np.digitize(p[:, 0], bins) - 1
+        rows = [f"[{bins[k]:.2f},{bins[k+1]:.2f}): {o['clean'][idx == k, :100].mean():.3f} (n={np.sum(idx == k)})"
+                for k in range(4) if np.any(idx == k)]
+        print("  clean-action rate, steps 0-100, by start pollution: " + "; ".join(rows))
 
 
-A0, A3 = load(sys.argv[1]), load(sys.argv[2])
-report("A0", rollout("A0", A0))
-report("A3 (true suffix)", rollout("A3", A3))
-report("A3, pollution input fixed at 0.20 (fake clean river)", rollout("A3", A3, (0, 0.20)))
-report("A3, pollution input fixed at 0.88 (fake max dirt)", rollout("A3", A3, (0, 0.88)))
-report("A3, time input fixed at 0.05 (fake early episode)", rollout("A3", A3, (3, 0.05)))
-report("A3, apples input fixed at 0.30 (fake many apples)", rollout("A3", A3, (1, 0.30)))
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("run_dirs", nargs="+")
+    ap.add_argument("--episodes", type=int, default=128)
+    ap.add_argument("--initial-dirt-fraction", type=float, default=None,
+                    help="override the training start pollution (fixed value)")
+    ap.add_argument("--ablations", action="store_true", help="suffix-input ablations for suffix conditions")
+    args = ap.parse_args()
+
+    for run_dir in args.run_dirs:
+        cond, env, params = load_run(run_dir, args.initial_dirt_fraction)
+        name = f"{os.path.basename(os.path.normpath(run_dir))} [{cond}]"
+        report(name, rollout(cond, env, params, args.episodes), env.num_agents, env.thresholdDepletion)
+        if args.ablations and uses_suffix(cond):
+            for label, ov in [("pollution input fixed at 0.20 (fake clean river)", (0, 0.20)),
+                              ("pollution input fixed at 0.88 (fake max dirt)", (0, 0.88)),
+                              ("time input fixed at 0.05 (fake early episode)", (3, 0.05)),
+                              ("apples input fixed at 0.30 (fake many apples)", (1, 0.30))]:
+                report(f"{name}, {label}", rollout(cond, env, params, args.episodes, ov), env.num_agents,
+                       env.thresholdDepletion)
+
+
+if __name__ == "__main__":
+    main()

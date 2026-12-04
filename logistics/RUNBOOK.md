@@ -53,7 +53,7 @@ The smoke budget with 7 agents is slow on CPU (about 35 minutes on an M-series M
 
 Run directory names include time and host, so teammates can write to the same Drive folder in parallel without clashes.
 
-## Project runs: Cleanup with the suffix (conditions A0, A1, A3)
+## Project runs: Cleanup with the suffix (conditions A0, A1, AZ, A3, A3I, A3R, A3Rs)
 
 All project conditions run through one entry point, so they share one code path:
 `--env cleanup_suffix` (`algorithms/IPPO/ippo_cnn_cleanup_suffix.py`, config `ippo_cnn_cleanup_suffix.yaml`).
@@ -64,13 +64,29 @@ python scripts/launch.py --env cleanup_suffix --condition A3 --seed 0 --no-gif -
 
 - Defaults in the config: N=7 agents, separate networks per agent, individual reward, 7×7 view,
   start pollution 0.3 (`initial_dirt_fraction`), stock 1e8 timesteps.
-- `--condition`: A0 = stock network, no suffix. A1 = suffix zeros except time. A3 = true global state.
-  The suffix is `[pollution, apples, agents_at_river, time]`, defined in `suffix/global_state.py`.
+- `--condition`: A0 = stock network, no suffix. A1 = suffix zeros except time. AZ = suffix all zeros (time too).
+  A3 = true global state. The suffix is `[pollution, apples, agents_at_river, time]`, defined in `suffix/global_state.py`.
+- Identity / reputation conditions (A3 suffix plus extra image planes; env options in `clean_up.py`, set by
+  `suffix.conditions.condition_env_kwargs`, so they are not in the Hydra config, only implied by `CONDITION`):
+  A3I = one plane per agent ID. A3R = identity + 2 planes with each visible agent's cleaning EMA and eating EMA
+  (decay 0.99 per step, zero at reset) on its cell. A3Rs = A3R with reputations shown on a randomly permuted body
+  (new permutation each episode; control).
+- Random start pollution (any condition): `-- ENV_KWARGS.initial_dirt_fraction=null "ENV_KWARGS.initial_dirt_fraction_range=[0.2,0.6]"`.
+  The dirt-cell count is drawn uniformly per reset.
+- Longer horizon: `-- GAMMA=0.999` (GAE_LAMBDA stays 0.95).
+- A zap does not remove an agent: a hit agent respawns at a free spawn cell on the next step. No reward change.
 - `--no-gif` skips the end-of-run GIF. With 7 agents it takes about 8 minutes. Render GIFs later from checkpoints.
 - Extra metrics in `metrics.jsonl` (every condition): `collective_return`, `clean_actions_per_agent`, `value_ev`,
   `gs_<name>` (global state, mean over the rollout), `pollution_bin_0..9` and `apples_bin_0..9`
   (mean per tenth of the episode), `frac_steps_polluted`, `return_agent_<k>`. Per-agent metrics are means over agents.
-- Unit tests: `python -m pytest tests/test_suffix.py` (needs `pytest`, not in requirements).
+  Also: `clean_hits_per_agent` (dirt cells cleaned), `zap_actions_per_agent`, `zap_hits_per_episode`,
+  `zap_hit_low_rep_share` (hits on agents below the median true cleaning EMA / hits below + above, ties excluded),
+  `zap_hit_river_share`, `equality` (1 − Gini of agent returns), `start_pollution`.
+  **`zap_hit_low_rep_share` is not 0.5 under indiscriminate zapping** (untrained policies give about 0.56–0.60,
+  because the cleaning EMA correlates with position). Compare A3R with its controls (A3Rs, A3I), not with 0.5.
+- Diagnostics from checkpoints: `PYTHONPATH=. python scripts/diag_rollout.py <run_dir> [...] [--ablations]`
+  (reads condition and env settings from the run's Hydra config).
+- Unit tests: `python -m pytest tests/test_suffix.py tests/test_reputation.py` (needs `pytest`, not in requirements).
 
 ## Plotting without W&B
 

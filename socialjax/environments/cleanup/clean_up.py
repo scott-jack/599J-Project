@@ -45,6 +45,11 @@ class State:
     potential_dirt_and_dirt_locs: jnp.ndarray
     potential_dirt_and_dirt_label: jnp.ndarray
     smooth_rewards: jnp.ndarray
+    # 599J: per-agent reputation EMA, float32[N, 2] = (clean hits, apples eaten),
+    # and the permutation used to display it (identity unless reputation_shuffle).
+    # Always tracked (zeroed at every reset); shown in obs only with reputation_channels.
+    reputation: jnp.ndarray = None
+    rep_perm: jnp.ndarray = None
 
 
 @chex.dataclass
@@ -208,6 +213,11 @@ class Clean_up(MultiAgentEnv):
         thresholdRestoration=0.0,
         dirtSpawnProbability=0.5,
         initial_dirt_fraction=None,  # 599J: None = map default (F cells). Else random dirt at reset, as a fraction of the dirtFraction denominator.
+        initial_dirt_fraction_range=None,  # 599J: [lo, hi]. Start pollution drawn uniformly per reset (dirt-cell count). Exclusive with initial_dirt_fraction.
+        identity_channels=False,  # 599J: append one obs plane per agent ID (agents become distinguishable).
+        reputation_channels=False,  # 599J: append 2 obs planes: each visible agent's clean / eat EMA on its cell.
+        reputation_shuffle=False,  # 599J: control. Reputations shown on a randomly permuted body (new permutation each episode).
+        reputation_decay=0.99,  # 599J: EMA decay per step (about a 100-step memory).
         delayStartOfDirtSpawning=50, # 50
         jit=True,
         
@@ -316,6 +326,21 @@ class Clean_up(MultiAgentEnv):
             k = int(round(initial_dirt_fraction * (n_cells + len(self.RIVER))))
             assert 0 <= k <= n_cells, f"initial_dirt_fraction={initial_dirt_fraction} needs {k} dirt cells, only {n_cells} exist"
             self.initial_dirt_count = k
+        # 599J: randomized start pollution, as an inclusive range of dirt-cell counts.
+        self.initial_dirt_count_range = None
+        if initial_dirt_fraction_range is not None:
+            assert initial_dirt_fraction is None, "set initial_dirt_fraction or initial_dirt_fraction_range, not both"
+            n_cells = len(self.POTENTIAL_DIRT) + len(self.DIRT)
+            lo, hi = (int(round(f * (n_cells + len(self.RIVER)))) for f in initial_dirt_fraction_range)
+            assert 0 <= lo <= hi <= n_cells, f"initial_dirt_fraction_range={initial_dirt_fraction_range} -> [{lo}, {hi}] dirt cells, only {n_cells} exist"
+            self.initial_dirt_count_range = (lo, hi)
+        # 599J: identity / reputation observation planes (all off by default).
+        self.identity_channels = bool(identity_channels)
+        self.reputation_channels = bool(reputation_channels)
+        self.reputation_shuffle = bool(reputation_shuffle)
+        assert not (self.reputation_shuffle and not self.reputation_channels), "reputation_shuffle needs reputation_channels"
+        self.reputation_decay = float(reputation_decay)
+        self.n_extra_channels = num_agents * self.identity_channels + 2 * self.reputation_channels
 
 
         
@@ -623,6 +648,10 @@ class Clean_up(MultiAgentEnv):
 
             angles = jax.nn.one_hot(angles, 4)
 
+            # 599J: rotated egocentric item/agent-id grids, [N, O, O], kept for the
+            # identity / reputation planes (computed before the one-hot below).
+            id_src_grids = grids
+
             # one-hot (drop first channel as its empty blocks)
             grids = jax.nn.one_hot(
                 grids - 1,
@@ -650,6 +679,20 @@ class Clean_up(MultiAgentEnv):
                 agent_pickups,
                 state
             )
+
+            # 599J: optional identity / reputation planes, appended after the stock channels.
+            if self.n_extra_channels:
+                if self.reputation_channels:  # reputations are fractions: the obs must be float
+                    grids = grids.astype(jnp.float32)
+                # id_planes[a, i, j, n] = 1 where agent n stands in agent a's view (self included).
+                id_planes = (id_src_grids[..., None] == self._agents).astype(grids.dtype)
+                extra = []
+                if self.identity_channels:
+                    extra.append(id_planes)
+                if self.reputation_channels:
+                    rep_shown = state.reputation[state.rep_perm].astype(grids.dtype)  # [N, 2]
+                    extra.append(jnp.einsum("aijn,nk->aijk", id_planes, rep_shown))
+                grids = jnp.concatenate([grids] + extra, axis=-1)
 
             return grids
 
@@ -928,6 +971,20 @@ class Clean_up(MultiAgentEnv):
 
             zaps_4_locs_judge = jnp.concatenate((zaps, zaps, zaps, zaps), 0)
 
+            # 599J: dirt cells each agent's beam cleans this step (before cleaning).
+            # Left/right targets fall back to the one-step target at the map edge;
+            # count such a duplicate only once.
+            def _is_dirt(t):
+                return state.grid[t[:, 0], t[:, 1]] == Items.dirt
+            new_right = jnp.any(target_right != one_step_targets, axis=-1)
+            new_left = jnp.any(target_left != one_step_targets, axis=-1)
+            clean_hits = (
+                _is_dirt(one_step_targets).astype(jnp.int32)
+                + _is_dirt(two_step_targets)
+                + (_is_dirt(target_right) & new_right)
+                + (_is_dirt(target_left) & new_left)
+            ) * zaps.reshape(-1)
+
 
             # all_zaped_locs = jax.vmap(filter_zaped_locs)(all_zaped_locs)
 
@@ -1038,7 +1095,7 @@ class Clean_up(MultiAgentEnv):
                     state.grid
                 )
             )
-            return state
+            return state, clean_hits  # 599J: also per-agent clean hits
 
 
         def _step(
@@ -1191,7 +1248,29 @@ class Clean_up(MultiAgentEnv):
 
             reborn_players, state = _interact_fire_zapping(key, state, actions)
 
-            state = _interact_fire_cleaning(key, state, actions)
+            state, clean_hits = _interact_fire_cleaning(key, state, actions)
+
+            # 599J: reputation EMA (clean hits, apples eaten). rep_seen is what the
+            # agents saw when they chose this step's actions (used for zap targeting).
+            rep_seen = state.reputation
+            eaten = apple_matches.reshape(-1).astype(jnp.float32)
+            rep_obs = jnp.stack([clean_hits.astype(jnp.float32), eaten], axis=-1)
+            new_rep = jnp.clip(self.reputation_decay * rep_seen + (1 - self.reputation_decay) * rep_obs, 0.0, 1.0)
+            state = state.replace(reputation=new_rep)
+            zapped = reborn_players.reshape(-1).astype(jnp.int32)
+            rep_c = rep_seen[:, 0]
+            rep_med = jnp.median(rep_c)
+            extra_info = {
+                "zap_action": (actions.reshape(-1) == Actions.zap_forward).astype(jnp.int32),
+                "zapped": zapped,
+                # zap hits on agents below / above the median true cleaning EMA (ties excluded);
+                # indiscriminate zapping gives low / (low + high) ~ 0.5.
+                "zapped_low_rep": zapped * (rep_c < rep_med),
+                "zapped_high_rep": zapped * (rep_c > rep_med),
+                "clean_hits": clean_hits.astype(jnp.int32),
+                "apples_eaten": eaten,
+                "rep_clean": rep_c,
+            }
 
             # Occupancy-aware respawn: reborn agents are placed on spawn
             # cells not occupied by any survivor, so no overlap is possible.
@@ -1280,8 +1359,9 @@ class Clean_up(MultiAgentEnv):
             
             info["clean_action_info"] = jnp.where(actions == Actions.zap_clean, 1, 0).squeeze()
             info["cleaned_water"] = jnp.array([len(state.potential_dirt_and_dirt_label) - dirtCount] * self.num_agents).squeeze()
-            info["waste_cleared"] = jnp.array([len(state.potential_dirt_and_dirt_label) - dirtCount] * self.num_agents).squeeze() 
-            
+            info["waste_cleared"] = jnp.array([len(state.potential_dirt_and_dirt_label) - dirtCount] * self.num_agents).squeeze()
+            info.update(extra_info)  # 599J: per-agent zap / clean / reputation counters
+
             state_nxt = State(
                 agent_locs=state.agent_locs,
                 agent_invs=state.agent_invs,
@@ -1293,7 +1373,9 @@ class Clean_up(MultiAgentEnv):
                 reborn_locs=state.reborn_locs,
                 potential_dirt_and_dirt_locs=state.potential_dirt_and_dirt_locs,
                 potential_dirt_and_dirt_label=state.potential_dirt_and_dirt_label,
-                smooth_rewards=state.smooth_rewards
+                smooth_rewards=state.smooth_rewards,
+                reputation=state.reputation,
+                rep_perm=state.rep_perm,
             )
 
             # now calculate if done for inner or outer episode
@@ -1364,6 +1446,13 @@ class Clean_up(MultiAgentEnv):
                 labels = jnp.where(jnp.arange(n_cells) < self.initial_dirt_count, Items.dirt, Items.potential_dirt).astype(jnp.int16)
                 # fold_in leaves the upstream key stream unchanged.
                 potential_dirt_and_dirt_label = jax.random.permutation(jax.random.fold_in(key, 599), labels)
+            elif self.initial_dirt_count_range is not None:
+                # 599J: randomized start pollution, a uniform dirt-cell count in [lo, hi].
+                n_cells = len(potential_dirt_and_dirt)
+                lo, hi = self.initial_dirt_count_range
+                k = jax.random.randint(jax.random.fold_in(key, 601), (), lo, hi + 1)
+                labels = jnp.where(jnp.arange(n_cells) < k, Items.dirt, Items.potential_dirt).astype(jnp.int16)
+                potential_dirt_and_dirt_label = jax.random.permutation(jax.random.fold_in(key, 599), labels)
 
 
             # set wall
@@ -1386,7 +1475,11 @@ class Clean_up(MultiAgentEnv):
             grid = grid.at[potential_dirt[:, 0],
                             potential_dirt[:, 1]
                             ].set(jnp.int16(Items.potential_dirt))
-            
+
+            if self.initial_dirt_count is not None or self.initial_dirt_count_range is not None:
+                # 599J: draw the random start dirt on the grid too, so the first
+                # observation matches the labels (step() syncs them from step 1 on).
+                grid = grid.at[potential_dirt_and_dirt[:, 0], potential_dirt_and_dirt[:, 1]].set(potential_dirt_and_dirt_label)
 
 
             player_dir = jax.random.randint(
@@ -1422,7 +1515,11 @@ class Clean_up(MultiAgentEnv):
                 reborn_locs=agent_locs,
                 potential_dirt_and_dirt_locs=potential_dirt_and_dirt,
                 potential_dirt_and_dirt_label=potential_dirt_and_dirt_label,
-                smooth_rewards=jnp.zeros((self.num_agents, 1))
+                smooth_rewards=jnp.zeros((self.num_agents, 1)),
+                reputation=jnp.zeros((num_agents, 2), dtype=jnp.float32),
+                # fold_in leaves the upstream key stream unchanged.
+                rep_perm=(jax.random.permutation(jax.random.fold_in(key, 600), num_agents)
+                          if self.reputation_shuffle else jnp.arange(num_agents)).astype(jnp.int32),
             )
 
         def reset(
@@ -1465,9 +1562,9 @@ class Clean_up(MultiAgentEnv):
     def observation_space(self) -> spaces.Dict:
         """Observation space of the environment."""
         _shape_obs = (
-            (self.OBS_SIZE, self.OBS_SIZE, (len(Items)-1) + 10)
+            (self.OBS_SIZE, self.OBS_SIZE, (len(Items)-1) + 10 + self.n_extra_channels)  # 599J: + identity/reputation planes
             if self.cnn
-            else (self.OBS_SIZE**2 * ((len(Items)-1) + 10),)
+            else (self.OBS_SIZE**2 * ((len(Items)-1) + 10 + self.n_extra_channels),)
         )
 
         return spaces.Box(

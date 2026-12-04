@@ -6,7 +6,8 @@ defaults:
   - reward: individual  # project hard rule: individual rewards only
 
 "ENV_NAME": "clean_up"
-"CONDITION": "A0"           # A0 (no suffix) | A1 (time only) | A3 (true state)
+"CONDITION": "A0"           # A0 (no suffix) | A1 (time only) | AZ (all zeros) | A3 (true state)
+                            # | A3I / A3R / A3Rs (A3 + identity / reputation planes). See suffix/conditions.py.
 "PARAMETER_SHARING": False  # independent selfish agents: one network per agent
 
 "ENV_KWARGS":
@@ -14,5 +15,6 @@ defaults:
   "num_inner_steps": 1000
   "obs_size": 7                  # project default (upstream 11)
   "initial_dirt_fraction": 0.3   # start pollution below the 0.4 apple threshold (upstream map: 0.47)
+  "initial_dirt_fraction_range": null  # [lo, hi]: random start pollution per reset. Set initial_dirt_fraction=null with it.
   "cnn": True
   "jit": True

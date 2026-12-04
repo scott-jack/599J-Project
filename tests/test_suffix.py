@@ -79,6 +79,17 @@ def test_conditions():
         check_condition("A2")
 
 
+def test_AZ_all_zero_and_reputation_conditions_use_true_values():
+    gs = jnp.array([[0.3, 0.2, 0.5, 0.7], [0.1, 0.0, 1.0, 0.25]])
+    az = apply_condition("AZ", gs)
+    assert az.shape == gs.shape and az.dtype == gs.dtype
+    np.testing.assert_array_equal(np.asarray(az), 0.0)  # time included
+    for cond in ("A3I", "A3R", "A3Rs"):
+        check_condition(cond)
+        assert uses_suffix(cond)
+        np.testing.assert_array_equal(apply_condition(cond, gs), gs)
+
+
 def test_suffix_network_uses_suffix(env):
     shape = env.observation_space()[0].shape
     net = SuffixActorCritic(env.action_space().n)

@@ -1,9 +1,12 @@
 """
-599J: IPPO on Cleanup with an optional global-state suffix (conditions A0, A1, A3).
+599J: IPPO on Cleanup with an optional global-state suffix (conditions in suffix/conditions.py:
+A0, A1, AZ, A3, and the identity / reputation conditions A3I, A3R, A3Rs).
 
 Based on algorithms/IPPO/ippo_cnn_cleanup.py (stock). Differences, all on purpose:
   1. CONDITION selects the suffix (suffix/conditions.py). A0 uses the stock
-     ActorCritic and no suffix. A1/A3 use suffix/network.py SuffixActorCritic.
+     ActorCritic and no suffix. All others use suffix/network.py SuffixActorCritic.
+     A3I/A3R/A3Rs also switch on extra observation planes in the env
+     (condition_env_kwargs, merged into ENV_KWARGS, so the GIF env matches).
   2. Separate networks per agent only (PARAMETER_SHARING must be False).
   3. Each agent samples its action with its own random key. The stock loop used
      one key for all agents, so agents with near-identical logits (early in
@@ -16,6 +19,14 @@ Based on algorithms/IPPO/ippo_cnn_cleanup.py (stock). Differences, all on purpos
        frac_steps_polluted share of steps with pollution >= the apple threshold
        value_ev            value explained variance, mean over agents
        clean_actions_per_agent  clean-beam actions per agent per episode
+       clean_hits_per_agent     dirt cells cleaned per agent per episode
+       zap_actions_per_agent    zap-beam actions per agent per episode
+       zap_hits_per_episode     agents hit by a zap per episode (all agents)
+       zap_hit_low_rep_share    hits on agents below the median true cleaning EMA,
+                                / hits below + above (ties excluded). ~0.5 = indiscriminate
+       zap_hit_river_share      share of hits on agents in the river zone
+       equality                 1 - Gini of per-agent episode returns
+       start_pollution          pollution at t = 0 (varies with initial_dirt_fraction_range)
 Rewards are not changed.
 """
 import jax
@@ -30,8 +41,8 @@ from pathlib import Path
 import wandb
 
 from algorithms.utils import ActorCritic, Transition
-from suffix.conditions import apply_condition, check_condition, uses_suffix
-from suffix.global_state import SUFFIX_DIM, SUFFIX_NAMES, make_cleanup_global_state
+from suffix.conditions import apply_condition, check_condition, condition_env_kwargs, uses_suffix
+from suffix.global_state import SUFFIX_DIM, SUFFIX_NAMES, make_cleanup_global_state, river_zone_mask
 from suffix.network import SuffixActorCritic
 
 N_BINS = 10
@@ -47,13 +58,25 @@ def make_agent_obs(condition, image, suffix):
     return (image, suffix) if uses_suffix(condition) else image
 
 
+def gini(x):
+    """Gini coefficient of a 1-D array of non-negative values (0 = equal)."""
+    x = jnp.sort(x)
+    n = x.shape[0]
+    cum = jnp.cumsum(x)
+    return (n + 1 - 2 * jnp.sum(cum) / (cum[-1] + 1e-8)) / n
+
+
 def make_train(config):
     condition = config.get("CONDITION", "A0")
     check_condition(condition)
     assert not config["PARAMETER_SHARING"], "599J runs use separate networks per agent (PARAMETER_SHARING=False)."
+    # The condition decides the extra obs planes. Written into config so the
+    # evaluation env (built by the runner from ENV_KWARGS) matches training.
+    config["ENV_KWARGS"].update(condition_env_kwargs(condition))
 
     raw_env = socialjax.make(config["ENV_NAME"], **config["ENV_KWARGS"])
     gs_fn = make_cleanup_global_state(raw_env)
+    river_zone = jnp.asarray(river_zone_mask(raw_env))
     n_agents = raw_env.num_agents
     episode_len = config["ENV_KWARGS"]["num_inner_steps"]
 
@@ -122,6 +145,9 @@ def make_train(config):
                     rng_step, env_state, env_act
                 )
                 new_gs = batched_gs(env_state)
+                # Zapped agents still stand where they were hit (respawn is applied next step).
+                locs = env_state.env_state.agent_locs  # [NUM_ENVS, n_agents, 3]
+                info["zapped_at_river"] = info["zapped"] * river_zone[locs[..., 0], locs[..., 1]]
 
                 done = [v for v in done.values()]
                 transition = []
@@ -227,6 +253,13 @@ def make_train(config):
             returns = jnp.stack([m["returned_episode_returns"] for m in agent_metrics])
             metric["collective_return"] = returns.sum() / episode_len
             metric["clean_actions_per_agent"] = metric["clean_action_info"] * episode_len
+            metric["clean_hits_per_agent"] = metric["clean_hits"] * episode_len
+            metric["zap_actions_per_agent"] = metric["zap_action"] * episode_len
+            metric["zap_hits_per_episode"] = metric["zapped"] * episode_len * n_agents
+            metric["zap_hit_low_rep_share"] = metric["zapped_low_rep"] / (
+                metric["zapped_low_rep"] + metric["zapped_high_rep"] + 1e-8)
+            metric["zap_hit_river_share"] = metric["zapped_at_river"] / (metric["zapped"] + 1e-8)
+            metric["equality"] = 1.0 - gini(returns)
             for k in range(n_agents):
                 metric[f"return_agent_{k}"] = returns[k]
 
@@ -235,6 +268,7 @@ def make_train(config):
                 metric[f"gs_{name}"] = gs_traj[..., j].mean()
             metric["frac_steps_polluted"] = (pollution >= raw_env.thresholdDepletion).mean()
             if log_bins:
+                metric["start_pollution"] = pollution[0].mean()  # rollout step 0 = episode step 0
                 p_bins = pollution.reshape(N_BINS, -1).mean(axis=1)
                 a_bins = gs_traj[..., 1].reshape(N_BINS, -1).mean(axis=1)
                 for k in range(N_BINS):

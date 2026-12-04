@@ -90,7 +90,7 @@ def main():
     ap.add_argument("--algo", default="IPPO")
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--condition", default="A0",
-                    help="A0 | A1 | A3. With --env cleanup_suffix it selects the suffix (passed as CONDITION). "
+                    help="A0 | A1 | AZ | A3 | A3I | A3R | A3Rs (see suffix/conditions.py). With --env cleanup_suffix it selects the suffix (passed as CONDITION). "
                          "Stock envs (e.g. cleanup) run only A0.")
     ap.add_argument("--reward", default="individual", choices=["individual", "common"],
                     help="Always 'individual' for this project (HANDOFF hard rule 4).")
