@@ -10,7 +10,7 @@
 #   DRY_RUN=1 ...     print the jobs only
 #   ONLY="0 1 4 5"    run only these job indices, in this order (overrides LANE)
 #   MAX_HOURS=9       do not start a job that would end after this many hours (estimated
-#                     35 min per 1e8 job, 100 min per 3e8 job), counted from the queue start
+#                     EST_1E8 (default 35) min per 1e8 job, EST_3E8 (default 100) per 3e8 job; 4090 numbers), from queue start
 #   STOP_POD=1        stop this RunPod pod when the queue ends (runpodctl stop pod $RUNPOD_POD_ID),
 #                     so an unattended pod does not keep billing GPU time. /workspace is kept.
 # Jobs are in priority order: stop the queue at any point and the most important runs are done.
@@ -86,7 +86,7 @@ if [ -n "$ONLY" ]; then ORDER=($ONLY); else
 fi
 for i in "${ORDER[@]}"; do
   IFS='|' read -r cond tag ov <<< "${JOBS[$i]}"
-  est=35; [[ "$ov" == *3e8* ]] && est=100
+  est=${EST_1E8:-35}; [[ "$ov" == *3e8* ]] && est=${EST_3E8:-100}
   if [ -n "$MAX_HOURS" ]; then
     end_min=$(( ( $(date +%s) - T0 ) / 60 + est ))
     if [ "$end_min" -gt "$(awk "BEGIN{print int($MAX_HOURS*60)}")" ]; then
