@@ -8,16 +8,22 @@
 #   LANE=1 NLANES=2 bash scripts/queue_reputation_ablations.sh   # pod 2: jobs 1, 3, 5, ...
 #   SKIP_SMOKE=1 ...  to skip the smoke stage (e.g. on the second pod once the first passed)
 #   DRY_RUN=1 ...     print the jobs only
+#   ONLY="0 1 4 5"    run only these job indices, in this order (overrides LANE)
+#   MAX_HOURS=9       do not start a job that would end after this many hours (estimated
+#                     35 min per 1e8 job, 100 min per 3e8 job), counted from the queue start
+#   STOP_POD=1        stop this RunPod pod when the queue ends (runpodctl stop pod $RUNPOD_POD_ID),
+#                     so an unattended pod does not keep billing GPU time. /workspace is kept.
 # Jobs are in priority order: stop the queue at any point and the most important runs are done.
 cd "${REPO:-/workspace/599J-Project}" || exit 1
 PY=${PY:-/workspace/venv/bin/python}
 OUT=${OUT:-/workspace/599j}
 LANE=${LANE:-0}
 NLANES=${NLANES:-1}
+T0=$(date +%s)  # MAX_HOURS counts from here, smoke stage included
 
 RAND="ENV_KWARGS.initial_dirt_fraction=null ENV_KWARGS.initial_dirt_fraction_range=[0.2,0.6]"
 G999="GAMMA=0.999"
-L3="TOTAL_TIMESTEPS=3e8"
+L3="TOTAL_TIMESTEPS=3e8 GIF_NUM_FRAMES=0"  # no GIF on long runs (saves ~8 min each); render from checkpoints later
 
 # "condition|tag|hydra overrides"
 JOBS=(
@@ -75,11 +81,24 @@ if [ -z "$SKIP_SMOKE" ] && [ -z "$DRY_RUN" ]; then
   done
 fi
 
-for i in "${!JOBS[@]}"; do
-  [ $(( i % NLANES )) -eq "$LANE" ] || continue
+if [ -n "$ONLY" ]; then ORDER=($ONLY); else
+  ORDER=(); for i in "${!JOBS[@]}"; do [ $(( i % NLANES )) -eq "$LANE" ] && ORDER+=("$i"); done
+fi
+for i in "${ORDER[@]}"; do
   IFS='|' read -r cond tag ov <<< "${JOBS[$i]}"
-  echo "JOB $i/${#JOBS[@]}: $cond $tag"
+  est=35; [[ "$ov" == *3e8* ]] && est=100
+  if [ -n "$MAX_HOURS" ]; then
+    end_min=$(( ( $(date +%s) - T0 ) / 60 + est ))
+    if [ "$end_min" -gt "$(awk "BEGIN{print int($MAX_HOURS*60)}")" ]; then
+      echo "SKIP job $i ($cond $tag): would end at ~${end_min} min > MAX_HOURS=$MAX_HOURS"; continue
+    fi
+  fi
+  echo "JOB $i/${#JOBS[@]}: $cond $tag (est ${est} min) at $(date -u +%H:%MZ)"
   # shellcheck disable=SC2086
   run "$cond" "$tag" $ov
 done
 echo ALL_DONE
+if [ -n "$STOP_POD" ] && [ -z "$DRY_RUN" ]; then
+  echo "Stopping pod ${RUNPOD_POD_ID:-?} in 60 s (STOP_POD=1)"; sleep 60
+  runpodctl stop pod "$RUNPOD_POD_ID" || echo "STOP_POD_FAILED: stop the pod by hand"
+fi
