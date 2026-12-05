@@ -30,6 +30,7 @@ def single_run(config, make_train, *, wandb_name, evaluate_fn=None):
     (default: the stock evaluate_ippo). GIF_NUM_FRAMES <= 0 skips the GIF.
     """
     config = OmegaConf.to_container(config)
+    train_fn = make_train(config)
     resolved_config_path = Path("resolved_config.json")
     resolved_config_path.write_text(json.dumps(config, indent=2))
     evaluate_fn = evaluate_fn or evaluate
@@ -51,7 +52,7 @@ def single_run(config, make_train, *, wandb_name, evaluate_fn=None):
 
     rng = jax.random.PRNGKey(config["SEED"])
     rngs = jax.random.split(rng, config["NUM_SEEDS"])
-    train_jit = jax.jit(make_train(config))
+    train_jit = jax.jit(train_fn)
     out = jax.vmap(train_jit)(rngs)
 
     print("** Saving Results **")
@@ -70,7 +71,11 @@ def single_run(config, make_train, *, wandb_name, evaluate_fn=None):
             save_params(train_state[i], save_path)
             params.append(load_params(save_path))
     if config.get("GIF_NUM_FRAMES", 0) > 0:
-        evaluate_fn(params, socialjax.make(config["ENV_NAME"], **config["ENV_KWARGS"]), save_path, config)
+        eval_env_kwargs = dict(config["ENV_KWARGS"])
+        if "suffix_include_history" in config:
+            eval_env_kwargs["suffix_include_history"] = config["suffix_include_history"]
+            eval_env_kwargs["history_window"] = config.get("history_window", 50)
+        evaluate_fn(params, socialjax.make(config["ENV_NAME"], **eval_env_kwargs), save_path, config)
     else:
         print("GIF_NUM_FRAMES <= 0: skipping the evaluation GIF")
 

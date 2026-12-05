@@ -1,13 +1,29 @@
 """Unit tests for the 599J global-state suffix (suffix/). Run: python -m pytest tests/test_suffix.py"""
+import hashlib
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from algorithms.utils import load_params, save_params
 import socialjax
-from socialjax.environments.cleanup.clean_up import Items
+from socialjax.environments.cleanup.clean_up import (
+    Actions,
+    Items,
+    ROTATIONS,
+    STEP_MOVE,
+)
 from suffix.conditions import apply_condition, check_condition, uses_suffix
-from suffix.global_state import SUFFIX_DIM, TIME_INDEX, make_cleanup_global_state, river_zone_mask
+from suffix.global_state import (
+    SUFFIX_DIM,
+    SUFFIX_NAMES,
+    SUFFIX_NAMES_WITH_HISTORY,
+    TIME_INDEX,
+    cleanup_history_counts,
+    make_cleanup_global_state,
+    river_zone_mask,
+)
 from suffix.network import SuffixActorCritic
 
 
@@ -75,8 +91,36 @@ def test_conditions():
     np.testing.assert_array_equal(a1[:, :TIME_INDEX], 0.0)
     np.testing.assert_array_equal(a1[:, TIME_INDEX], np.asarray(gs[:, TIME_INDEX]))
     assert not uses_suffix("A0") and uses_suffix("A1") and uses_suffix("A3")
+    assert SUFFIX_DIM == 4
+    with pytest.raises(ValueError, match="requires suffix_include_history=true"):
+        check_condition("B")
+    with pytest.raises(ValueError, match="requires suffix_include_history=true"):
+        check_condition("A3B")
     with pytest.raises(NotImplementedError):
         check_condition("A2")
+
+
+def test_history_condition_slot_masks():
+    gs = jnp.array([0.11, 0.22, 0.33, 0.44, 0.55, 0.66], dtype=jnp.float32)
+    assert len(SUFFIX_NAMES_WITH_HISTORY) == 6
+    check_condition("A1", include_history=True)
+    check_condition("A3", include_history=True)
+    check_condition("B", include_history=True)
+    check_condition("A3B", include_history=True)
+    np.testing.assert_array_equal(
+        apply_condition("A1", gs),
+        jnp.array([0.0, 0.0, 0.0, 0.44, 0.0, 0.0]),
+    )
+    np.testing.assert_array_equal(
+        apply_condition("A3", gs),
+        jnp.array([0.11, 0.22, 0.33, 0.44, 0.0, 0.0]),
+    )
+    np.testing.assert_array_equal(
+        apply_condition("B", gs),
+        jnp.array([0.0, 0.0, 0.0, 0.44, 0.55, 0.66]),
+    )
+    np.testing.assert_array_equal(apply_condition("A3B", gs), gs)
+    assert len(SUFFIX_NAMES) == 4
 
 
 def test_suffix_network_uses_suffix(env):
@@ -137,3 +181,291 @@ def test_randomized_start_under_jit_vmap():
     assert np.all(fractions >= 0.0)
     assert np.all(fractions <= 0.3 + 1e-6)
     assert len(np.unique(fractions)) > 1
+
+
+def test_default_flags_match_prechange_fixed_action_signature():
+    env = socialjax.make(
+        "clean_up",
+        num_agents=2,
+        num_inner_steps=1000,
+        obs_size=7,
+        initial_dirt_fraction=0.3,
+        shared_rewards=False,
+        jit=True,
+    )
+    obs, state = env.reset(jax.random.PRNGKey(1729))
+    digest = hashlib.sha256()
+
+    def add(value):
+        array = np.asarray(value)
+        digest.update(str(array.shape).encode())
+        digest.update(str(array.dtype).encode())
+        digest.update(array.tobytes())
+
+    for value in obs:
+        add(value)
+    add(make_cleanup_global_state(env)(state))
+    for step in range(100):
+        actions = [
+            jnp.asarray((step + agent) % env.action_space().n, dtype=jnp.int32)
+            for agent in range(env.num_agents)
+        ]
+        obs, state, reward, done, info = env.step(
+            jax.random.PRNGKey(2000 + step),
+            state,
+            actions,
+        )
+        for value in obs:
+            add(value)
+        add(reward)
+        for key in sorted(done):
+            add(done[key])
+        for key in sorted(info):
+            add(info[key])
+        for name in (
+            "grid",
+            "agent_locs",
+            "agent_invs",
+            "potential_dirt_and_dirt_label",
+            "inner_t",
+        ):
+            add(getattr(state, name))
+    assert digest.hexdigest() == "8336aa1ecc23b22566f49bd83453c4f63f40947fa8d9999e15b86197cd7518fa"
+
+
+def test_remove_apple_counter_masks_all_inventory_channels():
+    env = socialjax.make(
+        "clean_up",
+        num_agents=2,
+        remove_apple_counter=True,
+        initial_dirt_fraction=0.3,
+    )
+    _, state = env.reset(jax.random.PRNGKey(601))
+    changed_inventory = state.agent_invs.at[0].set(
+        jnp.array([8, 8], dtype=state.agent_invs.dtype)
+    ).at[1].set(
+        jnp.array([4, 4], dtype=state.agent_invs.dtype)
+    )
+    changed_state = state.replace(agent_invs=changed_inventory)
+    actions = [jnp.asarray(Actions.stay), jnp.asarray(Actions.stay)]
+    obs_original = env.step(jax.random.PRNGKey(602), state, actions)[0]
+    obs_changed = env.step(jax.random.PRNGKey(602), changed_state, actions)[0]
+    np.testing.assert_array_equal(obs_original, obs_changed)
+
+
+def test_history_starts_rises_decays_and_is_per_agent():
+    env = socialjax.make(
+        "clean_up",
+        num_agents=2,
+        num_inner_steps=1000,
+        obs_size=7,
+        initial_dirt_fraction=0.3,
+        suffix_include_history=True,
+        history_window=50,
+    )
+    _, state = env.reset(jax.random.PRNGKey(710))
+    own0, group0 = cleanup_history_counts(state, 50)
+    np.testing.assert_array_equal(own0, jnp.zeros((2,), dtype=jnp.float32))
+    assert float(group0) == 0.0
+    global_state = make_cleanup_global_state(
+        env,
+        include_history=True,
+        history_window=50,
+        history_cap=10.0,
+    )
+    np.testing.assert_array_equal(global_state(state)[:, 4:], 0.0)
+
+    locs = np.asarray(state.agent_locs)
+    grid = np.asarray(state.grid)
+    move_action = None
+    target = None
+    for action in (Actions.up, Actions.down, Actions.left, Actions.right):
+        candidate = (
+            locs[0]
+            + np.asarray(ROTATIONS[action])
+            + np.asarray(STEP_MOVE[action])
+        )
+        candidate[:2] = np.clip(
+            candidate[:2],
+            [0, 0],
+            [env.GRID_SIZE_ROW - 1, env.GRID_SIZE_COL - 1],
+        )
+        if (
+            grid[candidate[0], candidate[1]] == Items.empty
+            and not np.array_equal(candidate[:2], locs[1, :2])
+        ):
+            move_action = action
+            target = candidate
+            break
+    assert move_action is not None and target is not None
+
+    state_with_apple = state.replace(
+        grid=state.grid.at[target[0], target[1]].set(Items.apple)
+    )
+    _, after_eating, _, _, _ = env.step(
+        jax.random.PRNGKey(711),
+        state_with_apple,
+        [jnp.asarray(move_action), jnp.asarray(Actions.stay)],
+    )
+    raw_own, raw_group = cleanup_history_counts(after_eating, 50)
+    assert float(raw_own[0]) > float(raw_own[1])
+    assert float(raw_group) == pytest.approx(float(jnp.mean(raw_own)))
+    suffix = global_state(after_eating)
+    assert suffix.shape == (2, 6)
+    assert float(suffix[0, 4]) > float(suffix[1, 4])
+    np.testing.assert_array_equal(suffix[:, 5], jnp.full((2,), suffix[0, 5]))
+
+    _, after_decay, _, _, _ = env.step(
+        jax.random.PRNGKey(712),
+        after_eating,
+        [jnp.asarray(Actions.stay), jnp.asarray(Actions.stay)],
+    )
+    decayed_own, _ = cleanup_history_counts(after_decay, 50)
+    assert float(decayed_own[0]) < float(raw_own[0])
+
+
+def test_dirt_spawn_scale_halves_rate_approximately():
+    batch_size = 128
+    n_steps = 120
+
+    def mean_dirt_count(scale):
+        env = socialjax.make(
+            "clean_up",
+            num_agents=2,
+            num_inner_steps=1000,
+            obs_size=7,
+            initial_dirt_fraction=0.0,
+            dirt_spawn_scale=scale,
+        )
+        reset_keys = jax.random.split(jax.random.PRNGKey(801), batch_size)
+        _, states = jax.vmap(env.reset)(reset_keys)
+        actions = [
+            jnp.full((batch_size,), Actions.stay, dtype=jnp.int32)
+            for _ in range(env.num_agents)
+        ]
+
+        def step(carry, _):
+            states, key = carry
+            key, step_key = jax.random.split(key)
+            step_keys = jax.random.split(step_key, batch_size)
+            _, states, _, _, _ = jax.vmap(env.step)(step_keys, states, actions)
+            return (states, key), None
+
+        (states, _), _ = jax.lax.scan(
+            step,
+            (states, jax.random.PRNGKey(802)),
+            None,
+            length=n_steps,
+        )
+        dirt_counts = jnp.sum(
+            states.potential_dirt_and_dirt_label == Items.dirt,
+            axis=-1,
+        )
+        return float(jnp.mean(dirt_counts))
+
+    full_rate = mean_dirt_count(1.0)
+    half_rate = mean_dirt_count(0.5)
+    ratio = half_rate / full_rate
+    print(f"dirt_spawn_scale_means: scale_1={full_rate:.3f} scale_0.5={half_rate:.3f} ratio={ratio:.3f}")
+    assert 0.4 <= ratio <= 0.6
+
+
+def test_random_policy_history_percentiles(capsys):
+    num_rollouts = 32
+    num_steps = 1000
+    history_window = 50
+    env = socialjax.make(
+        "clean_up",
+        num_agents=2,
+        num_inner_steps=1000,
+        obs_size=7,
+        initial_dirt_fraction=None,
+        randomize_start_pollution=True,
+        start_pollution_max=0.15,
+        suffix_include_history=True,
+        history_window=history_window,
+    )
+    reset_keys = jax.random.split(jax.random.PRNGKey(900), num_rollouts)
+    _, states = jax.vmap(env.reset)(reset_keys)
+
+    def step(carry, _):
+        states, key = carry
+        key, action_key, env_key = jax.random.split(key, 3)
+        action_keys = jax.random.split(action_key, env.num_agents)
+        actions = [
+            jax.random.randint(
+                action_keys[agent],
+                shape=(num_rollouts,),
+                minval=0,
+                maxval=env.action_space().n,
+            )
+            for agent in range(env.num_agents)
+        ]
+        step_keys = jax.random.split(env_key, num_rollouts)
+        _, states, _, _, _ = jax.vmap(env.step)(step_keys, states, actions)
+        own, group = jax.vmap(
+            lambda state: cleanup_history_counts(state, history_window)
+        )(states)
+        return (states, key), (own, group)
+
+    (_, _), (own_history, group_history) = jax.jit(
+        lambda state: jax.lax.scan(
+            step,
+            (state, jax.random.PRNGKey(901)),
+            None,
+            length=num_steps,
+        )
+    )(states)
+    own_values = np.asarray(own_history).reshape(-1)
+    group_values = np.asarray(group_history).reshape(-1)
+    for name, values in (("own_recent", own_values), ("group_recent", group_values)):
+        p50, p90, p99, maximum = np.percentile(values, [50, 90, 99, 100])
+        above_10 = np.mean(values > 10.0)
+        print(
+            f"random_policy_{name}: P50={p50:.6f} P90={p90:.6f} "
+            f"P99={p99:.6f} max={maximum:.6f} fraction_above_10={above_10:.6f}"
+        )
+    captured = capsys.readouterr()
+    print(captured.out, end="")
+    assert np.isfinite(own_values).all() and np.isfinite(group_values).all()
+
+
+def test_two_agent_history_rollout_and_checkpoint_save(tmp_path):
+    env = socialjax.make(
+        "clean_up",
+        num_agents=2,
+        num_inner_steps=1000,
+        obs_size=7,
+        initial_dirt_fraction=0.3,
+        suffix_include_history=True,
+        history_window=50,
+        jit=True,
+    )
+    keys = jax.random.split(jax.random.PRNGKey(1001), 3)
+    observations, states = jax.jit(jax.vmap(env.reset))(keys)
+    assert observations.shape[1] == 2
+    actions = [jnp.full((3,), Actions.stay, dtype=jnp.int32) for _ in range(2)]
+    step_keys = jax.random.split(jax.random.PRNGKey(1002), 3)
+    _, next_states, _, _, _ = jax.jit(jax.vmap(env.step))(step_keys, states, actions)
+    assert next_states.own_apple_ema.shape == (3, 2)
+
+    observation_shape = env.observation_space()[0].shape
+    network = SuffixActorCritic(env.action_space().n)
+    params = network.init(
+        jax.random.PRNGKey(1003),
+        (
+            jnp.zeros((1, *observation_shape)),
+            jnp.zeros((1, 6), dtype=jnp.float32),
+        ),
+    )
+    checkpoint_dir = tmp_path / "checkpoints" / "individual"
+    checkpoint_dir.mkdir(parents=True)
+    for agent in range(2):
+        path = checkpoint_dir / f"policy_{agent}.pkl"
+        save_params(params, str(path))
+        loaded = load_params(str(path))
+        for expected, actual in zip(
+            jax.tree_util.tree_leaves(params),
+            jax.tree_util.tree_leaves(loaded),
+        ):
+            np.testing.assert_array_equal(expected, actual)

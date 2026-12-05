@@ -11,6 +11,10 @@ METRICS = ("cleaning_rate", "collective_return", "equality")
 
 
 def run_tag(metadata, run_dir):
+    metadata_tag = metadata.get("tag")
+    if isinstance(metadata_tag, str) and metadata_tag:
+        return metadata_tag
+
     name = run_dir.name
     host = str(metadata.get("host", "")).split(".")[0][:12]
     if host and name.endswith(f"_{host}"):
@@ -47,13 +51,27 @@ def load_rows(metrics_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs_dir", type=Path, help="directory containing run folders")
-    runs_dir = parser.parse_args().runs_dir
+    parser.add_argument("--tag-prefix", default="", help="only summarize tags beginning with this prefix")
+    args = parser.parse_args()
+    runs_dir = args.runs_dir
     if not runs_dir.is_dir():
         parser.error(f"not a directory: {runs_dir}")
 
     run_dirs = sorted(path.parent for path in runs_dir.glob("*/run_meta.json"))
+    if args.tag_prefix:
+        run_dirs = [
+            run_dir
+            for run_dir in run_dirs
+            if run_tag(
+                json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8")),
+                run_dir,
+            ).startswith(args.tag_prefix)
+        ]
     if not run_dirs:
-        raise SystemExit(f"no run_meta.json files found under {runs_dir}")
+        raise SystemExit(
+            f"no matching run_meta.json files found under {runs_dir}"
+            + (f" for tag prefix {args.tag_prefix!r}" if args.tag_prefix else "")
+        )
 
     for run_dir in run_dirs:
         with (run_dir / "run_meta.json").open(encoding="utf-8") as metadata_file:

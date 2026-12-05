@@ -34,6 +34,7 @@ INTERACT_THRESHOLD = 0
 class State:
     agent_locs: jnp.ndarray
     agent_invs: jnp.ndarray
+    own_apple_ema: jnp.ndarray
     inner_t: int
     outer_t: int
     grid: jnp.ndarray
@@ -207,6 +208,10 @@ class Clean_up(MultiAgentEnv):
         thresholdDepletion=0.4,  # 0.4
         thresholdRestoration=0.0,
         dirtSpawnProbability=0.5,
+        dirt_spawn_scale=1.0,
+        remove_apple_counter=False,
+        suffix_include_history=False,
+        history_window=50,
         initial_dirt_fraction=None,  # 599J: None = map default (F cells). Else random dirt at reset, as a fraction of the dirtFraction denominator.
         randomize_start_pollution=False,
         start_pollution_max=0.3,
@@ -245,6 +250,14 @@ class Clean_up(MultiAgentEnv):
         self.thresholdDepletion = thresholdDepletion
         self.thresholdRestoration = thresholdRestoration
         self.dirtSpawnProbability = dirtSpawnProbability
+        if dirt_spawn_scale < 0:
+            raise ValueError("dirt_spawn_scale must be non-negative")
+        if history_window < 1:
+            raise ValueError("history_window must be at least 1")
+        self.dirt_spawn_scale = dirt_spawn_scale
+        self.remove_apple_counter = remove_apple_counter
+        self.suffix_include_history = suffix_include_history
+        self.history_window = history_window
         self.delayStartOfDirtSpawning = delayStartOfDirtSpawning
         self.shared_rewards = shared_rewards
         self.inequity_aversion = inequity_aversion
@@ -355,6 +368,10 @@ class Clean_up(MultiAgentEnv):
                 - dictionary of full state observation.
             '''
             idx = agent - len(Items)
+            if self.remove_apple_counter:
+                agent_invs = jnp.zeros_like(agent_invs)
+                agent_pickups = jnp.zeros_like(agent_pickups)
+                inv_to_show = jnp.zeros_like(inv_to_show)
             state_dict = {
                 "observation": obs,
                 "inventory": {
@@ -430,6 +447,8 @@ class Clean_up(MultiAgentEnv):
                     state.agent_invs[item_idx - len(Items) + 1],
                     jnp.array([0, 0], dtype=jnp.int8)
                 )[0]
+                if self.remove_apple_counter:
+                    inv_to_show = jnp.zeros_like(inv_to_show)
 
                 # check if agent is not the subject & is frozen & therefore
                 # not possible to interact with
@@ -452,6 +471,8 @@ class Clean_up(MultiAgentEnv):
                     agent_pickups[pick_up_idx],
                     jnp.int8(0)
                 )
+                if self.remove_apple_counter:
+                    picked_up = jnp.zeros_like(picked_up)
 
                 # build extension
                 extension = jnp.concatenate(
@@ -1097,7 +1118,7 @@ class Clean_up(MultiAgentEnv):
             
             p = jax.random.uniform(dirt_spawn_key, shape=(1,))
             one_piece_dirt = jnp.where(((grid_dirt[unstable_sorted_locs[0, 0], unstable_sorted_locs[0, 1]] == Items.potential_dirt) 
-                                       & (p < self.dirtSpawnProbability) & (state.inner_t>self.delayStartOfDirtSpawning)),  
+                                       & (p < self.dirtSpawnProbability * self.dirt_spawn_scale) & (state.inner_t>self.delayStartOfDirtSpawning)),  
                         Items.dirt, label_with_noise_rank[0])
 
             label_with_noise_rank_new = label_with_noise_rank.at[0].set(one_piece_dirt[0]) 
@@ -1173,9 +1194,16 @@ class Clean_up(MultiAgentEnv):
             # rewards = rewards_sum_all_agents
 
             new_invs = state.agent_invs + apple_matches
+            if self.suffix_include_history:
+                alpha = 1.0 / self.history_window
+                apple_events = apple_matches.astype(jnp.float32).reshape((self.num_agents,))
+                new_apple_ema = (1.0 - alpha) * state.own_apple_ema + alpha * apple_events
+            else:
+                new_apple_ema = state.own_apple_ema
 
             state = state.replace(
-                agent_invs=new_invs
+                agent_invs=new_invs,
+                own_apple_ema=new_apple_ema,
             )
 
             # update grid
@@ -1294,6 +1322,7 @@ class Clean_up(MultiAgentEnv):
             state_nxt = State(
                 agent_locs=state.agent_locs,
                 agent_invs=state.agent_invs,
+                own_apple_ema=state.own_apple_ema,
                 inner_t=state.inner_t + 1,
                 outer_t=state.outer_t,
                 grid=state.grid,
@@ -1433,6 +1462,7 @@ class Clean_up(MultiAgentEnv):
             return State(
                 agent_locs=agent_locs,
                 agent_invs=jnp.array([(0,0)]*num_agents, dtype=jnp.int8),
+                own_apple_ema=jnp.zeros((num_agents,), dtype=jnp.float32),
                 inner_t=0,
                 outer_t=0,
                 grid=grid,

@@ -31,7 +31,14 @@ import wandb
 
 from algorithms.utils import ActorCritic, Transition
 from suffix.conditions import apply_condition, check_condition, uses_suffix
-from suffix.global_state import SUFFIX_DIM, SUFFIX_NAMES, SUFFIX_NAMES_WITH_SPAWN, make_cleanup_global_state
+from suffix.global_state import (
+    SUFFIX_DIM,
+    SUFFIX_NAMES,
+    SUFFIX_NAMES_WITH_HISTORY,
+    SUFFIX_NAMES_WITH_SPAWN,
+    cleanup_history_counts,
+    make_cleanup_global_state,
+)
 from suffix.network import SuffixActorCritic
 
 N_BINS = 10
@@ -49,27 +56,67 @@ def make_agent_obs(condition, image, suffix):
 
 def make_train(config):
     condition = config.get("CONDITION", "A0")
-    check_condition(condition)
-    assert not config["PARAMETER_SHARING"], "599J runs use separate networks per agent (PARAMETER_SHARING=False)."
-
-    raw_env = socialjax.make(config["ENV_NAME"], **config["ENV_KWARGS"])
     include_spawn_rate = config.get(
         "suffix_include_spawn_rate",
         config.get("SUFFIX_INCLUDE_SPAWN_RATE", False),
     )
-    gs_fn = make_cleanup_global_state(raw_env, include_spawn_rate=include_spawn_rate)
-    suffix_dim = SUFFIX_DIM + 1 if include_spawn_rate else SUFFIX_DIM
-    suffix_names = SUFFIX_NAMES_WITH_SPAWN if include_spawn_rate else SUFFIX_NAMES
+    include_history = config.get("suffix_include_history", False)
+    history_window = int(config.get("history_window", 50))
+    history_cap = float(config.get("history_cap", 10.0))
+    env_kwargs = dict(config["ENV_KWARGS"])
+    dirt_spawn_scale = float(env_kwargs.get("dirt_spawn_scale", 1.0))
+    remove_apple_counter = bool(env_kwargs.get("remove_apple_counter", False))
+    if include_spawn_rate and (
+        include_history or remove_apple_counter or dirt_spawn_scale != 1.0
+    ):
+        raise ValueError(
+            "suffix_include_spawn_rate cannot be combined with suffix_include_history, "
+            "remove_apple_counter, or dirt_spawn_scale != 1.0"
+        )
+    check_condition(condition, include_history=include_history)
+    if config.get("PARAMETER_SHARING", False):
+        raise ValueError("599J runs use separate networks per agent (PARAMETER_SHARING=False).")
+    if history_window < 1:
+        raise ValueError("history_window must be at least 1")
+    if history_cap <= 0:
+        raise ValueError("history_cap must be greater than 0")
+
+    env_kwargs.update(
+        suffix_include_history=include_history,
+        history_window=history_window,
+    )
+    raw_env = socialjax.make(config["ENV_NAME"], **env_kwargs)
+    gs_fn = make_cleanup_global_state(
+        raw_env,
+        include_spawn_rate=include_spawn_rate,
+        include_history=include_history,
+        history_window=history_window,
+        history_cap=history_cap,
+    )
+    n_agents = raw_env.num_agents
+    suffix_dim = SUFFIX_DIM + (2 if include_history else int(include_spawn_rate))
+    suffix_names = (
+        SUFFIX_NAMES_WITH_HISTORY
+        if include_history
+        else SUFFIX_NAMES_WITH_SPAWN if include_spawn_rate else SUFFIX_NAMES
+    )
+    metric_suffix_names = suffix_names[:4] if include_history else suffix_names
+    config["num_agents"] = n_agents
+    config["suffix_dim"] = suffix_dim
     print(
         "[suffix-config]"
+        f" num_agents={n_agents}"
         f" suffix_dim={suffix_dim}"
         f" condition={condition}"
+        f" remove_apple_counter={remove_apple_counter}"
+        f" suffix_include_history={include_history}"
+        f" history_window={history_window}"
+        f" dirt_spawn_scale={dirt_spawn_scale}"
         f" randomize_start_pollution={config['ENV_KWARGS'].get('randomize_start_pollution', False)}"
         f" start_pollution_max={config['ENV_KWARGS'].get('start_pollution_max', 0.3)}"
         f" suffix_include_spawn_rate={include_spawn_rate}",
         flush=True,
     )
-    n_agents = raw_env.num_agents
     episode_len = config["ENV_KWARGS"]["num_inner_steps"]
 
     config["NUM_ACTORS"] = config["NUM_ENVS"]
@@ -87,7 +134,22 @@ def make_train(config):
         return config["LR"] * frac
 
     def batched_gs(env_state):
-        return jax.vmap(gs_fn)(env_state.env_state)  # [NUM_ENVS, SUFFIX_DIM]
+        return jax.vmap(gs_fn)(env_state.env_state)
+
+    def batched_history_counts(env_state):
+        return jax.vmap(
+            lambda state: cleanup_history_counts(state, history_window)
+        )(env_state.env_state)
+
+    def condition_suffix(gs):
+        if not uses_suffix(condition):
+            return None
+        if include_history:
+            return jax.vmap(lambda agent_gs: apply_condition(condition, agent_gs))(gs)
+        return apply_condition(condition, gs)
+
+    def suffix_for_agent(suffix, agent_index):
+        return suffix[agent_index] if include_history else suffix
 
     def train(rng):
         network = build_networks(condition, n_agents, env.action_space().n, config["ACTIVATION"])
@@ -116,14 +178,20 @@ def make_train(config):
         def _update_step(runner_state, unused):
             def _env_step(runner_state, unused):
                 train_state, env_state, last_obs, last_gs, update_step, rng = runner_state
-                suffix = apply_condition(condition, last_gs) if uses_suffix(condition) else None
+                suffix = condition_suffix(last_gs)
+                if include_history:
+                    raw_own_recent, raw_group_recent = batched_history_counts(env_state)
+                else:
+                    raw_own_recent = jnp.zeros((config["NUM_ENVS"], n_agents), dtype=jnp.float32)
+                    raw_group_recent = jnp.zeros((config["NUM_ENVS"],), dtype=jnp.float32)
 
                 rng, _rng = jax.random.split(rng)
                 agent_keys = jax.random.split(_rng, n_agents)
                 obs_batch = jnp.transpose(last_obs, (1, 0, 2, 3, 4))  # [n_agents, NUM_ENVS, H, W, C]
                 env_act, log_prob, value, agent_obs = [], [], [], []
                 for i in range(n_agents):
-                    obs_i = make_agent_obs(condition, obs_batch[i], suffix)
+                    suffix_i = suffix_for_agent(suffix, i) if uses_suffix(condition) else None
+                    obs_i = make_agent_obs(condition, obs_batch[i], suffix_i)
                     pi, value_i = network[i].apply(train_state[i].params, obs_i)
                     action = pi.sample(seed=agent_keys[i])
                     env_act.append(action)
@@ -147,16 +215,25 @@ def make_train(config):
                     )
                 runner_state = (train_state, env_state, obsv, new_gs, update_step, rng)
                 # last_gs is the state the agents saw at this step.
-                return runner_state, (transition, last_gs)
+                return runner_state, (transition, last_gs, raw_own_recent, raw_group_recent)
 
-            runner_state, (traj_batch, gs_traj) = jax.lax.scan(_env_step, runner_state, None, config["NUM_STEPS"])
+            runner_state, (traj_batch, gs_traj, raw_own_traj, raw_group_traj) = jax.lax.scan(
+                _env_step, runner_state, None, config["NUM_STEPS"]
+            )
 
             train_state, env_state, last_obs, last_gs, update_step, rng = runner_state
-            last_suffix = apply_condition(condition, last_gs) if uses_suffix(condition) else None
+            last_suffix = condition_suffix(last_gs)
             last_obs_batch = jnp.transpose(last_obs, (1, 0, 2, 3, 4))
             last_val = jnp.stack(
                 [
-                    network[i].apply(train_state[i].params, make_agent_obs(condition, last_obs_batch[i], last_suffix))[1]
+                    network[i].apply(
+                        train_state[i].params,
+                        make_agent_obs(
+                            condition,
+                            last_obs_batch[i],
+                            suffix_for_agent(last_suffix, i) if uses_suffix(condition) else None,
+                        ),
+                    )[1]
                     for i in range(n_agents)
                 ],
                 axis=0,
@@ -252,7 +329,12 @@ def make_train(config):
             for k in range(n_agents):
                 metric[f"return_agent_{k}"] = returns[k]
 
-            pollution = gs_traj[..., 0]  # [NUM_STEPS, NUM_ENVS]
+            if include_history:
+                pollution = gs_traj[..., 0, 0]
+                apples = gs_traj[..., 0, 1]
+            else:
+                pollution = gs_traj[..., 0]
+                apples = gs_traj[..., 1]
             spawn_interpolation = (pollution - raw_env.thresholdDepletion) / (
                 raw_env.thresholdRestoration - raw_env.thresholdDepletion
             )
@@ -262,12 +344,29 @@ def make_train(config):
                 raw_env.maxAppleGrowthRate,
             )
             metric["spawn_probability"] = realized_spawn_probability.mean()
-            for j, name in enumerate(suffix_names):
-                metric[f"gs_{name}"] = gs_traj[..., j].mean()
+            for j, name in enumerate(metric_suffix_names):
+                gs_values = gs_traj[..., 0, j] if include_history else gs_traj[..., j]
+                metric[f"gs_{name}"] = gs_values.mean()
             metric["frac_steps_polluted"] = (pollution >= raw_env.thresholdDepletion).mean()
+            if include_history:
+                group_recent_per_agent = jnp.broadcast_to(
+                    raw_group_traj[..., None],
+                    raw_own_traj.shape,
+                )
+                all_history_values = jnp.stack(
+                    [raw_own_traj, group_recent_per_agent],
+                    axis=-1,
+                )
+                metric["own_recent_unclipped_mean"] = raw_own_traj.mean()
+                metric["own_recent_unclipped_max"] = raw_own_traj.max()
+                metric["group_recent_unclipped_mean"] = raw_group_traj.mean()
+                metric["group_recent_unclipped_max"] = raw_group_traj.max()
+                metric["history_fraction_at_cap"] = (
+                    all_history_values >= history_cap
+                ).mean()
             if log_bins:
                 p_bins = pollution.reshape(N_BINS, -1).mean(axis=1)
-                a_bins = gs_traj[..., 1].reshape(N_BINS, -1).mean(axis=1)
+                a_bins = apples.reshape(N_BINS, -1).mean(axis=1)
                 s_probability_bins = realized_spawn_probability.reshape(N_BINS, -1).mean(axis=1)
                 spawn_index = 3 if include_spawn_rate else None
                 s_bins = gs_traj[..., spawn_index].reshape(N_BINS, -1).mean(axis=1) if include_spawn_rate else None
@@ -296,7 +395,20 @@ def make_train(config):
 def evaluate(params, env, save_path, config):
     """Render one episode of the trained agents to a GIF (same suffix as in training)."""
     condition = config.get("CONDITION", "A0")
-    gs_fn = jax.jit(make_cleanup_global_state(env))
+    include_history = config.get("suffix_include_history", False)
+    include_spawn_rate = config.get(
+        "suffix_include_spawn_rate",
+        config.get("SUFFIX_INCLUDE_SPAWN_RATE", False),
+    )
+    gs_fn = jax.jit(
+        make_cleanup_global_state(
+            env,
+            include_spawn_rate=include_spawn_rate,
+            include_history=include_history,
+            history_window=int(config.get("history_window", 50)),
+            history_cap=float(config.get("history_cap", 10.0)),
+        )
+    )
     network = build_networks(condition, env.num_agents, env.action_space().n, config.get("ACTIVATION", "relu"))
     apply_fns = [jax.jit(network[i].apply) for i in range(env.num_agents)]
     step_fn = jax.jit(env.step)
@@ -309,11 +421,20 @@ def evaluate(params, env, save_path, config):
     root_dir.mkdir(parents=True, exist_ok=True)
 
     for _ in range(config["GIF_NUM_FRAMES"]):
-        suffix = apply_condition(condition, gs_fn(state)[None]) if uses_suffix(condition) else None
+        if uses_suffix(condition):
+            true_state = gs_fn(state)
+            suffix = (
+                apply_condition(condition, true_state)
+                if include_history
+                else apply_condition(condition, true_state[None])
+            )
+        else:
+            suffix = None
         actions = []
         for i in range(env.num_agents):
             img = jnp.expand_dims(obs[i], axis=0)
-            pi, _ = apply_fns[i](params[i], make_agent_obs(condition, img, suffix))
+            suffix_i = suffix[i][None] if include_history and uses_suffix(condition) else suffix
+            pi, _ = apply_fns[i](params[i], make_agent_obs(condition, img, suffix_i))
             rng, _rng = jax.random.split(rng)
             actions.append(pi.sample(seed=_rng).squeeze())
         rng, _rng = jax.random.split(rng)

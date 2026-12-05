@@ -6,8 +6,11 @@ defaults:
   - reward: individual  # project hard rule: individual rewards only
 
 "ENV_NAME": "clean_up"
-"CONDITION": "A0"           # A0 (no suffix) | A1 (time only) | A3 (true state)
+"CONDITION": "A0"           # A0 | A1 | A3 | B | A3B
 "suffix_include_spawn_rate": False
+"suffix_include_history": False
+"history_window": 50
+"history_cap": 10.0
 "PARAMETER_SHARING": False  # independent selfish agents: one network per agent
 
 "ENV_KWARGS":
@@ -17,5 +20,7 @@ defaults:
   "initial_dirt_fraction": 0.3   # start pollution below the 0.4 apple threshold (upstream map: 0.47)
   "randomize_start_pollution": False
   "start_pollution_max": 0.3
+  "remove_apple_counter": False
+  "dirt_spawn_scale": 1.0
   "cnn": True
   "jit": True

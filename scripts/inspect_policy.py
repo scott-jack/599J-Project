@@ -81,13 +81,16 @@ def load_run(run_dir):
         raise ValueError(f"expected a Cleanup run, got ENV_NAME={config.get('ENV_NAME')!r}")
 
     condition = config.get("CONDITION", "A0")
-    check_condition(condition)
+    include_history = config.get("suffix_include_history", False)
+    history_window = int(config.get("history_window", 50))
+    history_cap = float(config.get("history_cap", 10.0))
+    check_condition(condition, include_history=include_history)
     env_kwargs = config["ENV_KWARGS"]
     include_spawn_rate = config.get(
         "suffix_include_spawn_rate",
         config.get("SUFFIX_INCLUDE_SPAWN_RATE", False),
     )
-    suffix_dim = SUFFIX_DIM + int(include_spawn_rate)
+    suffix_dim = SUFFIX_DIM + (2 if include_history else int(include_spawn_rate))
 
     if config.get("PARAMETER_SHARING", False):
         raise ValueError("expected separate per-agent parameters, but PARAMETER_SHARING is enabled")
@@ -102,6 +105,11 @@ def load_run(run_dir):
         )
     params = [load_params(str(path)) for path in parameter_paths]
 
+    env_kwargs = dict(env_kwargs)
+    env_kwargs.update(
+        suffix_include_history=include_history,
+        history_window=history_window,
+    )
     env = socialjax.make(config["ENV_NAME"], **env_kwargs)
     networks = build_networks(
         condition,
@@ -112,12 +120,18 @@ def load_run(run_dir):
     global_state = make_cleanup_global_state(
         env,
         include_spawn_rate=include_spawn_rate,
+        include_history=include_history,
+        history_window=history_window,
+        history_cap=history_cap,
     )
     return {
         "run_dir": run_dir,
         "config": config,
         "condition": condition,
         "include_spawn_rate": include_spawn_rate,
+        "include_history": include_history,
+        "history_window": history_window,
+        "history_cap": history_cap,
         "suffix_dim": suffix_dim,
         "num_agents": num_agents,
         "params": params,
@@ -138,10 +152,12 @@ def _rollout_batch(run, seeds, steps, suffix_mode, overrides, shuffled_suffixes=
     suffix_dim = run["suffix_dim"]
 
     if shuffled_suffixes is None:
-        shuffled_suffixes = jnp.zeros(
-            (len(seeds), steps, suffix_dim),
-            dtype=jnp.float32,
+        shape = (len(seeds), steps, num_agents, suffix_dim) if run["include_history"] else (
+            len(seeds),
+            steps,
+            suffix_dim,
         )
+        shuffled_suffixes = jnp.zeros(shape, dtype=jnp.float32)
 
     def one_rollout(initial_key, other_suffix):
         key, reset_key = jax.random.split(initial_key)
@@ -161,14 +177,19 @@ def _rollout_batch(run, seeds, steps, suffix_mode, overrides, shuffled_suffixes=
             elif suffix_mode == "shuffled":
                 policy_suffix = other_suffix[step_index]
             for entry_index, entry_value in overrides:
-                policy_suffix = policy_suffix.at[entry_index].set(entry_value)
+                policy_suffix = policy_suffix.at[..., entry_index].set(entry_value)
 
             actions = []
             values = []
             entropies = []
             for agent_index in range(num_agents):
                 image = observations[agent_index][None]
-                suffix = policy_suffix[None] if uses_suffix(condition) else None
+                suffix_i = (
+                    policy_suffix[agent_index]
+                    if run["include_history"]
+                    else policy_suffix
+                )
+                suffix = suffix_i[None] if uses_suffix(condition) else None
                 agent_observation = make_agent_obs(condition, image, suffix)
                 distribution, value = networks[agent_index].apply(
                     params[agent_index],

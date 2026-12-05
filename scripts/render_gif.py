@@ -18,7 +18,8 @@ from PIL import Image
 import socialjax
 from algorithms.IPPO.ippo_cnn_cleanup_suffix import evaluate
 from algorithms.utils import load_params
-from suffix.global_state import SUFFIX_DIM, make_cleanup_global_state
+from suffix.conditions import check_condition
+from suffix.global_state import SUFFIX_DIM
 
 
 def _agent_index(path):
@@ -55,11 +56,15 @@ def main():
 
     env_kwargs = config["ENV_KWARGS"]
     condition = config.get("CONDITION", "A0")
+    include_history = config.get("suffix_include_history", False)
+    history_window = int(config.get("history_window", 50))
+    history_cap = float(config.get("history_cap", 10.0))
+    check_condition(condition, include_history=include_history)
     include_spawn_rate = config.get(
         "suffix_include_spawn_rate",
         config.get("SUFFIX_INCLUDE_SPAWN_RATE", False),
     )
-    suffix_dim = SUFFIX_DIM + int(include_spawn_rate)
+    suffix_dim = SUFFIX_DIM + (2 if include_history else int(include_spawn_rate))
     config["GIF_NUM_FRAMES"] = args.frames
 
     backend = jax.default_backend()
@@ -82,6 +87,11 @@ def main():
     if output_path.exists():
         raise FileExistsError(f"refusing to overwrite existing GIF: {output_path}")
 
+    env_kwargs = dict(env_kwargs)
+    env_kwargs.update(
+        suffix_include_history=include_history,
+        history_window=history_window,
+    )
     env = socialjax.make(config["ENV_NAME"], **env_kwargs)
     original_prng_key = jax.random.PRNGKey
 
@@ -90,23 +100,13 @@ def main():
             raise RuntimeError(f"expected the evaluator's fixed seed 0, got {trainer_seed}")
         return original_prng_key(args.seed)
 
-    def matching_global_state(render_env):
-        return make_cleanup_global_state(
-            render_env,
-            include_spawn_rate=include_spawn_rate,
-        )
-
     with tempfile.TemporaryDirectory(prefix="cleanup-render-") as temporary_dir:
         original_cwd = Path.cwd()
         try:
             os.chdir(temporary_dir)
             # The existing evaluator fixes the reset key and suffix constructor; adapt only those inputs.
             with patch.object(jax.random, "PRNGKey", new=seeded_prng_key):
-                with patch.dict(
-                    evaluate.__globals__,
-                    {"make_cleanup_global_state": matching_global_state},
-                ):
-                    evaluate(params, env, str(parameter_paths[-1]), config)
+                evaluate(params, env, str(parameter_paths[-1]), config)
         finally:
             os.chdir(original_cwd)
 

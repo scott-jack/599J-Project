@@ -89,8 +89,8 @@ def main():
     ap.add_argument("--env", required=True, help="env stem: cleanup | harvest_open | ...")
     ap.add_argument("--algo", default="IPPO")
     ap.add_argument("--seed", type=int, required=True)
-    ap.add_argument("--condition", default="A0",
-                    help="A0 | A1 | A3. With --env cleanup_suffix it selects the suffix (passed as CONDITION). "
+    ap.add_argument("--condition", default="A0", choices=("A0", "A1", "A3", "B", "A3B"),
+                    help="A0 | A1 | A3 | B | A3B. With --env cleanup_suffix it selects the suffix (passed as CONDITION). "
                          "Stock envs (e.g. cleanup) run only A0.")
     ap.add_argument("--reward", default="individual", choices=["individual", "common"],
                     help="Always 'individual' for this project (HANDOFF hard rule 4).")
@@ -155,6 +155,7 @@ def main():
     meta = {
         "run_dir": str(run_dir),
         "condition": args.condition,
+        "tag": args.tag,
         "env": args.env,
         "algo": args.algo,
         "seed": args.seed,
