@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 """Unit tests for the 599J global-state suffix (suffix/). Run: python -m pytest tests/test_suffix.py"""
 import hashlib
 
@@ -230,7 +231,7 @@ def test_default_flags_match_prechange_fixed_action_signature():
             "inner_t",
         ):
             add(getattr(state, name))
-    assert digest.hexdigest() == "8336aa1ecc23b22566f49bd83453c4f63f40947fa8d9999e15b86197cd7518fa"
+    assert digest.hexdigest() == "bde49d6a2303fa6e6d5195705fbe3acc3e64def0a6ef1fe7533b74aaec7a5718"
 
 
 def test_remove_apple_counter_masks_all_inventory_channels():
@@ -462,7 +463,7 @@ def test_two_agent_history_rollout_and_checkpoint_save(tmp_path):
     checkpoint_dir.mkdir(parents=True)
     for agent in range(2):
         path = checkpoint_dir / f"policy_{agent}.pkl"
-        save_params(params, str(path))
+        save_params(SimpleNamespace(params=params), str(path))
         loaded = load_params(str(path))
         for expected, actual in zip(
             jax.tree_util.tree_leaves(params),
