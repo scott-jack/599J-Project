@@ -62,7 +62,7 @@ def make_train(config):
     )
     include_history = config.get("suffix_include_history", False)
     history_window = int(config.get("history_window", 50))
-    history_cap = float(config.get("history_cap", 10.0))
+    history_cap = float(config.get("history_cap", 40.0))
     env_kwargs = dict(config["ENV_KWARGS"])
     dirt_spawn_scale = float(env_kwargs.get("dirt_spawn_scale", 1.0))
     remove_apple_counter = bool(env_kwargs.get("remove_apple_counter", False))
@@ -114,7 +114,8 @@ def make_train(config):
         f" dirt_spawn_scale={dirt_spawn_scale}"
         f" randomize_start_pollution={config['ENV_KWARGS'].get('randomize_start_pollution', False)}"
         f" start_pollution_max={config['ENV_KWARGS'].get('start_pollution_max', 0.3)}"
-        f" suffix_include_spawn_rate={include_spawn_rate}",
+        f" suffix_include_spawn_rate={include_spawn_rate}"
+        f" history_cap={history_cap}",
         flush=True,
     )
     episode_len = config["ENV_KWARGS"]["num_inner_steps"]
@@ -149,7 +150,7 @@ def make_train(config):
         return apply_condition(condition, gs)
 
     def suffix_for_agent(suffix, agent_index):
-        return suffix[agent_index] if include_history else suffix
+        return suffix[:, agent_index] if include_history else suffix
 
     def train(rng):
         network = build_networks(condition, n_agents, env.action_space().n, config["ACTIVATION"])
@@ -325,7 +326,7 @@ def make_train(config):
                 2 * n_agents * n_agents * return_scale
             )
             metric["equality"] = 1.0 - gini
-            metric["starting_pollution"] = gs0[..., 0].mean()
+            
             for k in range(n_agents):
                 metric[f"return_agent_{k}"] = returns[k]
 
@@ -335,6 +336,7 @@ def make_train(config):
             else:
                 pollution = gs_traj[..., 0]
                 apples = gs_traj[..., 1]
+            metric["starting_pollution"] = pollution[0].mean()
             spawn_interpolation = (pollution - raw_env.thresholdDepletion) / (
                 raw_env.thresholdRestoration - raw_env.thresholdDepletion
             )
@@ -406,7 +408,7 @@ def evaluate(params, env, save_path, config):
             include_spawn_rate=include_spawn_rate,
             include_history=include_history,
             history_window=int(config.get("history_window", 50)),
-            history_cap=float(config.get("history_cap", 10.0)),
+            history_cap=float(config.get("history_cap", 40.0)),
         )
     )
     network = build_networks(condition, env.num_agents, env.action_space().n, config.get("ACTIVATION", "relu"))

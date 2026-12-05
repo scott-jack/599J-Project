@@ -10,7 +10,7 @@ defaults:
 "suffix_include_spawn_rate": False
 "suffix_include_history": False
 "history_window": 50
-"history_cap": 10.0
+"history_cap": 40.0
 "PARAMETER_SHARING": False  # independent selfish agents: one network per agent
 
 "ENV_KWARGS":

@@ -72,7 +72,7 @@ def make_cleanup_global_state(
     include_spawn_rate=False,
     include_history=False,
     history_window=50,
-    history_cap=10.0,
+    history_cap=40.0,
 ):
     """Return the true Cleanup suffix; history mode returns one row per agent."""
     if include_spawn_rate and include_history:
