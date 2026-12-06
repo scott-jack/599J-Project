@@ -17,6 +17,9 @@ Printed per run:
   - zap targeting: hits on below- vs above-median cleaning-EMA agents, and on river-zone agents
   - with a random start range: the clean-action rate (steps 0-100) by start-pollution bin
 --ablations (suffix conditions only): reruns with one suffix input held fixed.
+Recurrent runs (--env cleanup_rnn_suffix, LSTM agents) are detected from their config. For OLg / OLs the
+orchestrator broadcasts (phase 2), the report adds what each message means (share of steps, mean
+pollution and apple growth while it is sent), and --ablations holds the message fixed at each value.
 """
 import argparse
 import glob
@@ -30,7 +33,7 @@ from omegaconf import OmegaConf
 import socialjax
 from algorithms.utils.io_utils import load_params
 from algorithms.IPPO.ippo_cnn_cleanup_suffix import build_networks, load_forecaster, make_agent_obs
-from suffix.conditions import condition_env_kwargs, uses_forecast, uses_suffix
+from suffix.conditions import condition_env_kwargs, uses_forecast, uses_orchestrator, uses_suffix
 from suffix.forecast import agent_suffix
 from suffix.global_state import SUFFIX_NAMES, make_cleanup_global_state, river_zone_mask
 from socialjax.environments.cleanup.clean_up import Actions, Items
@@ -40,6 +43,8 @@ PHASES = [(0, 100), (100, 300), (300, T)]
 
 
 def load_run(run_dir, dirt_override=None):
+    """Returns (condition, env, params). Recurrent runs: env.rnn_config holds the run config and, for
+    OLg / OLs, env.orch_params the orchestrator."""
     cfg = OmegaConf.to_container(OmegaConf.load(os.path.join(run_dir, "hydra", ".hydra", "config.yaml")))
     cond = cfg.get("CONDITION", "A0")
     kw = dict(cfg["ENV_KWARGS"])
@@ -55,12 +60,60 @@ def load_run(run_dir, dirt_override=None):
     params = [load_params(f) for f in files]
     if uses_forecast(cond):  # A3oF: the orchestrator's forecaster rides along as an attribute
         env.forecaster_params = load_forecaster(os.path.join(run_dir, "checkpoints", "individual"))
+    if "RNN_HIDDEN" in cfg:
+        env.rnn_config = cfg
+        if uses_orchestrator(cond):
+            from algorithms.IPPO.ippo_cnn_cleanup_rnn_suffix import load_orchestrator
+            env.orch_params = load_orchestrator(os.path.join(run_dir, "checkpoints", "individual"))
     return cond, env, params
 
 
+def _recurrent_policy(cond, env, params, suffix_override):
+    """(init(state) -> carry, act(carry, obs, state, gs, key) -> (carry, actions, msg_index)) for LSTM runs."""
+    from algorithms.IPPO.ippo_cnn_cleanup_rnn_suffix import Spec
+    from suffix import orchestrator as orch
+    from suffix.network import RecurrentActorCritic, lstm_init_carry
+    cfg = env.rnn_config
+    spec = Spec(cond, env, cfg)
+    hidden = int(cfg.get("RNN_HIDDEN", 128))
+    nets = [RecurrentActorCritic(env.action_space().n, activation=cfg.get("ACTIVATION", "relu"), hidden=hidden)
+            for _ in range(env.num_agents)]
+    oparams = getattr(env, "orch_params", None)
+
+    def init(state):
+        return [lstm_init_carry(1, hidden) for _ in nets], orch.ema_init(spec.features(state)[None], spec.n_items)
+
+    def act(carry, obs, state, gs, key):
+        hs, ema = carry
+        feat = spec.features(state)
+        suf, msg = spec.suffix(gs[None], feat[None], ema, oparams, True)
+        if suffix_override is not None:
+            idx, val = suffix_override
+            suf = suf.at[0, idx].set(val) if not spec.orch else jax.nn.one_hot(jnp.full((1,), idx), spec.n_codes)
+        acts, new_hs = [], []
+        for i in range(len(nets)):
+            key, ka = jax.random.split(key)
+            h, pi, _ = nets[i].apply(params[i], hs[i], obs[i][None, None], suf[None])
+            acts.append(pi.sample(seed=ka)[0, 0])
+            new_hs.append(h)
+        msg_index = jnp.argmax(suf[0]) if spec.orch else jnp.int32(-1)
+        return (new_hs, ema), acts, msg_index
+
+    def after_step(carry, state):
+        hs, ema = carry
+        return hs, orch.ema_update(ema, spec.features(state)[None], spec.n_items)
+
+    return init, act, after_step
+
+
 def rollout(cond, env, params, n_envs, suffix_override=None, seed=0):
+    """suffix_override: (index, value) for the suffix; for OLg / OLs (message, None): that message always."""
     n = env.num_agents
-    nets = build_networks(cond, n, env.action_space().n, "relu")
+    recurrent = hasattr(env, "rnn_config")
+    if recurrent:
+        r_init, r_act, r_after = _recurrent_policy(cond, env, params, suffix_override)
+    else:
+        nets = build_networks(cond, n, env.action_space().n, "relu")
     gs_fn = make_cleanup_global_state(env)
     apple_locs = jnp.asarray(env.POTENTIAL_APPLE)
     zone = jnp.asarray(river_zone_mask(env))
@@ -70,20 +123,27 @@ def rollout(cond, env, params, n_envs, suffix_override=None, seed=0):
         obs, state = env.reset(k0)
 
         def step(carry, _):
-            obs, state, key = carry
+            obs, state, key, pc = carry
             gs = gs_fn(state)
-            suf = agent_suffix(cond, gs, SUFFIX_NAMES, getattr(env, "forecaster_params", None)) if uses_suffix(cond) else None
-            if suffix_override is not None:
-                idx, val = suffix_override
-                suf = suf.at[idx].set(val)
-            acts = []
-            for i in range(n):
+            msg = jnp.int32(-1)
+            if recurrent:
                 key, ka = jax.random.split(key)
-                o = make_agent_obs(cond, obs[i][None], suf[None] if suf is not None else None)
-                pi, _ = nets[i].apply(params[i], o)
-                acts.append(pi.sample(seed=ka).squeeze())
+                pc, acts, msg = r_act(pc, obs, state, gs, ka)
+            else:
+                suf = agent_suffix(cond, gs, SUFFIX_NAMES, getattr(env, "forecaster_params", None)) if uses_suffix(cond) else None
+                if suffix_override is not None:
+                    idx, val = suffix_override
+                    suf = suf.at[idx].set(val)
+                acts = []
+                for i in range(n):
+                    key, ka = jax.random.split(key)
+                    o = make_agent_obs(cond, obs[i][None], suf[None] if suf is not None else None)
+                    pi, _ = nets[i].apply(params[i], o)
+                    acts.append(pi.sample(seed=ka).squeeze())
             key, ks = jax.random.split(key)
             obs2, state2, rew, done, info = env.step(ks, state, acts)
+            if recurrent:
+                pc = r_after(pc, state2)
             acts = jnp.stack(acts)
             zapped = info["zapped"]
             out = dict(
@@ -97,10 +157,12 @@ def rollout(cond, env, params, n_envs, suffix_override=None, seed=0):
                 zapped_low=jnp.sum(info["zapped_low_rep"]),
                 zapped_high=jnp.sum(info["zapped_high_rep"]),
                 zapped_river=jnp.sum(zapped * zone[state2.agent_locs[:, 0], state2.agent_locs[:, 1]]),
+                growth=gs[SUFFIX_NAMES.index("growth")], msg=msg,
             )
-            return (obs2, state2, key), out
+            return (obs2, state2, key, pc), out
 
-        _, out = jax.lax.scan(step, (obs, state, key), None, length=T)
+        pc0 = r_init(state) if recurrent else jnp.zeros(())
+        _, out = jax.lax.scan(step, (obs, state, key, pc0), None, length=T)
         return out
 
     keys = jax.random.split(jax.random.PRNGKey(1000 + seed), n_envs)
@@ -137,6 +199,11 @@ def report(name, o, n_agents, thr=0.4):
         rows = [f"[{bins[k]:.2f},{bins[k+1]:.2f}): {o['clean'][idx == k, :100].mean():.3f} (n={np.sum(idx == k)})"
                 for k in range(4) if np.any(idx == k)]
         print("  clean-action rate, steps 0-100, by start pollution: " + "; ".join(rows))
+    m = o["msg"]
+    if (m >= 0).any():  # learned orchestrator: what each message has come to mean
+        rows = [f"msg {k}: {np.mean(m == k)*100:.1f}% of steps, pollution {p[m == k].mean():.3f}, "
+                f"growth {o['growth'][m == k].mean():.3f}" for k in range(int(m.max()) + 1) if np.any(m == k)]
+        print("  messages: " + "; ".join(rows))
 
 
 def main():
@@ -152,7 +219,12 @@ def main():
         cond, env, params = load_run(run_dir, args.initial_dirt_fraction)
         name = f"{os.path.basename(os.path.normpath(run_dir))} [{cond}]"
         report(name, rollout(cond, env, params, args.episodes), env.num_agents, env.thresholdDepletion)
-        if args.ablations and uses_suffix(cond):
+        if args.ablations and uses_orchestrator(cond):
+            n_codes = int(env.rnn_config.get("ORCH_CODES", 4))
+            for k in range(n_codes):
+                report(f"{name}, message fixed at {k}", rollout(cond, env, params, args.episodes, (k, None)),
+                       env.num_agents, env.thresholdDepletion)
+        elif args.ablations and uses_suffix(cond) and not hasattr(env, "rnn_config"):
             for label, ov in [("pollution input fixed at 0.20 (fake clean river)", (0, 0.20)),
                               ("pollution input fixed at 0.88 (fake max dirt)", (0, 0.88)),
                               ("time input fixed at 0.05 (fake early episode)", (3, 0.05)),
