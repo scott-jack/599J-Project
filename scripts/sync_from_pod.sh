@@ -16,7 +16,7 @@ sync_once() { rsync -a -e "$E" "$H:/workspace/599j/runs/" "$DEST/runs/" && rsync
 while true; do
   if sync_once; then echo "$(date -u +%m-%d\ %H:%MZ) synced: $(find "$DEST/runs" -type f | wc -l | tr -d ' ') files"
   else echo "$(date -u +%m-%d\ %H:%MZ) sync failed (pod unreachable?)"; fi
-  if grep -q ALL_DONE "$DEST/$QLOG" 2>/dev/null; then
+  if grep -qx ALL_DONE "$DEST/$QLOG" 2>/dev/null; then
     sync_once
     remote=$($E $H 'find /workspace/599j/runs -type f | wc -l' | tr -d ' '); local_n=$(find "$DEST/runs" -type f | wc -l | tr -d ' ')
     echo "FINAL: remote $remote files, local $local_n files"; grep -E "RESULT|SKIP" "$DEST/$QLOG" | grep -v smoke

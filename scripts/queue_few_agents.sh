@@ -13,8 +13,8 @@ PY=${PY:-/workspace/venv/bin/python}
 OUT=${OUT:-/workspace/599j}
 
 if [ -n "$WAIT_FOR" ]; then
-  echo "waiting for ALL_DONE in $WAIT_FOR ($(date -u +%H:%MZ))"
-  until grep -q ALL_DONE "$WAIT_FOR" 2>/dev/null; do sleep 60; done
+  echo "waiting for the end of $WAIT_FOR ($(date -u +%H:%MZ))"
+  until grep -qx ALL_DONE "$WAIT_FOR" 2>/dev/null; do sleep 60; done
   echo "previous queue done at $(date -u +%H:%MZ)"
 fi
 T0=$(date +%s)  # MAX_HOURS counts from here
