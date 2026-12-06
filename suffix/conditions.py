@@ -28,6 +28,10 @@ plus the env options (extra observation planes) each condition switches on.
          steps (7 values; suffix/forecast.py). No task knowledge built in. Cleanup and Harvest.
   Harvest (env harvest_common_open) supports A0, A3o, A3oF. Its observed suffix (4 values) is
   o_apples, agents_in_orchard, time, o_orchard_cov (suffix/global_state.py HARVEST_NAMES).
+  -- learned two-phase orchestrator (recurrent trainer only: --env cleanup_rnn_suffix; suffix/orchestrator.py).
+     Agents see only the orchestrator's message (one of ORCH_CODES, one-hot), zero during the watch phase. --
+  OLg    message learned to predict the group's reward over the next ORCH_HORIZON steps.
+  OLs    message learned to predict each agent's surprise G_i - V_i (its return beyond its own estimate).
   A2, C1-C3: not implemented yet.
 
 Randomized start pollution is an env setting, not a condition:
@@ -54,12 +58,19 @@ def uses_forecast(condition):
     return condition == "A3oF"
 
 
+ORCH_CONDITIONS = ("OLg", "OLs")
+
+
+def uses_orchestrator(condition):
+    return condition in ORCH_CONDITIONS
+
+
 def is_observed(condition):
     return condition.startswith("A3o")
 
 IMPLEMENTED = ("A0", "A1", "AZ", "A3", "A3I", "A3R", "A3Rs", "A3T", "A3V", "A3Vs", "A3C", "A3CV",
-               "A3o", "A3oP", "A3oPg", "A3oPgs", "A3oC", "A3oT", "A3oG", "A3oF")
-HARVEST_CONDITIONS = ("A0", "A3o", "A3oF")
+               "A3o", "A3oP", "A3oPg", "A3oPgs", "A3oC", "A3oT", "A3oG", "A3oF", "OLg", "OLs")
+HARVEST_CONDITIONS = ("A0", "A3o", "A3oF", "OLg", "OLs")
 
 # Env kwargs (socialjax clean_up options) per condition. Missing = all off.
 _ENV_KWARGS = {
@@ -108,6 +119,7 @@ def apply_condition(condition, gs, names=SUFFIX_NAMES):
         return gs[..., jnp.asarray([ix[n] for n in obs + ("o_clean_gap", "o_growth")])]
     if condition == "A3oG":
         return gs[..., jnp.asarray([ix[n] for n in obs + ("o_clean_gap",)])]
+    assert not uses_orchestrator(condition), f"{condition}: the suffix is the orchestrator's message (trainer)"
     if is_observed(condition):  # A3o, A3oP*, A3oC, A3oF (the forecast is appended by the trainer)
         return gs[..., jnp.asarray([ix[n] for n in obs])]
     assert names == SUFFIX_NAMES, f"condition {condition} is Cleanup-only"

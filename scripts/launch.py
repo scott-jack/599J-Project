@@ -90,7 +90,7 @@ def main():
     ap.add_argument("--algo", default="IPPO")
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--condition", default="A0",
-                    help="A0 | A1 | AZ | A3 | A3I | A3R | A3Rs | A3T | A3V | A3Vs | A3C | A3CV | A3o | A3oP | A3oPg | A3oPgs | A3oC | A3oT | A3oG | A3oF (see suffix/conditions.py; Harvest via --env harvest_suffix: A0 | A3o | A3oF). With --env cleanup_suffix it selects the suffix (passed as CONDITION). "
+                    help="A0 | A1 | AZ | A3 | A3I | A3R | A3Rs | A3T | A3V | A3Vs | A3C | A3CV | A3o | A3oP | A3oPg | A3oPgs | A3oC | A3oT | A3oG | A3oF | OLg | OLs (see suffix/conditions.py; OLg / OLs need --env cleanup_rnn_suffix, LSTM agents; Harvest via --env harvest_suffix: A0 | A3o | A3oF). With --env cleanup_suffix it selects the suffix (passed as CONDITION). "
                          "Stock envs (e.g. cleanup) run only A0.")
     ap.add_argument("--reward", default="individual", choices=["individual", "common"],
                     help="Always 'individual' for this project (HANDOFF hard rule 4).")

@@ -1,0 +1,32 @@
+# 599J: recurrent IPPO (LSTM agents) on Cleanup (algorithms/IPPO/ippo_cnn_cleanup_rnn_suffix.py).
+# Same settings as ippo_cnn_cleanup_suffix.yaml, plus the LSTM and the learned orchestrator (OLg, OLs).
+# All project conditions (A0, A1, A3, ...) run through this config, so they share one code path.
+defaults:
+  - ippo_base
+  - _self_
+  - reward: individual  # project hard rule: individual rewards only
+
+"ENV_NAME": "clean_up"
+"CONDITION": "A0"           # A0 (no suffix) | A1 (time only) | AZ (all zeros) | A3 (true state)
+                            # | A3I / A3R / A3Rs (A3 + identity / reputation planes). See suffix/conditions.py.
+"PARAMETER_SHARING": False  # independent selfish agents: one network per agent
+
+"NUM_MINIBATCHES": 512    # minibatches of RNN_CHUNK-step chunks: 256 envs * 20 chunks / 512 = 10 chunks (500 steps)
+"RNN_HIDDEN": 128
+"RNN_CHUNK": 50           # truncated backprop length; each chunk starts from the stored rollout state
+
+# OLg / OLs: learned two-phase orchestrator (suffix/orchestrator.py)
+"ORCH_WATCH_STEPS": 1e8   # phase 1: watch and learn (agents get a zero message); then frozen and broadcasting
+"ORCH_CODES": 4           # messages (one-hot)
+"ORCH_HORIZON": 200       # OLg: forecast window
+"ORCH_STEPS": 20          # full-batch Adam steps per rollout in phase 1
+"ORCH_LR": 0.001
+
+"ENV_KWARGS":
+  "num_agents": 7
+  "num_inner_steps": 1000
+  "obs_size": 7                  # project default (upstream 11)
+  "initial_dirt_fraction": 0.3   # start pollution below the 0.4 apple threshold (upstream map: 0.47)
+  "initial_dirt_fraction_range": null  # [lo, hi]: random start pollution per reset. Set initial_dirt_fraction=null with it.
+  "cnn": True
+  "jit": True

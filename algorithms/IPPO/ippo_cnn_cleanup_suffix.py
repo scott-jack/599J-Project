@@ -55,7 +55,7 @@ import wandb
 
 from algorithms.utils import ActorCritic, Transition
 from suffix.conditions import (HARVEST_CONDITIONS, apply_condition, check_condition, condition_env_kwargs,
-                               uses_forecast, uses_suffix)
+                               uses_forecast, uses_orchestrator, uses_suffix)
 from suffix.forecast import agent_suffix, fit_forecaster, forecast_targets, init_forecaster
 from suffix.global_state import SUFFIX_NAMES, global_state_spec, river_zone_mask
 import glob
@@ -86,6 +86,7 @@ def gini(x):
 def make_train(config):
     condition = config.get("CONDITION", "A0")
     check_condition(condition)
+    assert not uses_orchestrator(condition), f"{condition} runs with the recurrent trainer (--env cleanup_rnn_suffix)"
     assert not config["PARAMETER_SHARING"], "599J runs use separate networks per agent (PARAMETER_SHARING=False)."
     is_cleanup = config["ENV_NAME"] == "clean_up"
     if is_cleanup:
