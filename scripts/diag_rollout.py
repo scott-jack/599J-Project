@@ -29,9 +29,10 @@ from omegaconf import OmegaConf
 
 import socialjax
 from algorithms.utils.io_utils import load_params
-from algorithms.IPPO.ippo_cnn_cleanup_suffix import build_networks, make_agent_obs
-from suffix.conditions import apply_condition, condition_env_kwargs, uses_suffix
-from suffix.global_state import make_cleanup_global_state, river_zone_mask
+from algorithms.IPPO.ippo_cnn_cleanup_suffix import build_networks, load_forecaster, make_agent_obs
+from suffix.conditions import condition_env_kwargs, uses_forecast, uses_suffix
+from suffix.forecast import agent_suffix
+from suffix.global_state import SUFFIX_NAMES, make_cleanup_global_state, river_zone_mask
 from socialjax.environments.cleanup.clean_up import Actions, Items
 
 T = 999
@@ -51,7 +52,10 @@ def load_run(run_dir, dirt_override=None):
     files = sorted(glob.glob(os.path.join(run_dir, "checkpoints", "individual", "*_[0-9]*.pkl")),
                    key=lambda f: int(f.rsplit("_", 1)[1].split(".")[0]))
     assert len(files) == n, f"{run_dir}: expected {n} agent checkpoints, found {len(files)}"
-    return cond, env, [load_params(f) for f in files]
+    params = [load_params(f) for f in files]
+    if uses_forecast(cond):  # A3oF: the orchestrator's forecaster rides along as an attribute
+        env.forecaster_params = load_forecaster(os.path.join(run_dir, "checkpoints", "individual"))
+    return cond, env, params
 
 
 def rollout(cond, env, params, n_envs, suffix_override=None, seed=0):
@@ -68,7 +72,7 @@ def rollout(cond, env, params, n_envs, suffix_override=None, seed=0):
         def step(carry, _):
             obs, state, key = carry
             gs = gs_fn(state)
-            suf = apply_condition(cond, gs) if uses_suffix(cond) else None
+            suf = agent_suffix(cond, gs, SUFFIX_NAMES, getattr(env, "forecaster_params", None)) if uses_suffix(cond) else None
             if suffix_override is not None:
                 idx, val = suffix_override
                 suf = suf.at[idx].set(val)

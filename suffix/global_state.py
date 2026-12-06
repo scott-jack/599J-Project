@@ -102,3 +102,54 @@ def make_cleanup_global_state(env):
                           o_pollution, o_apples, o_river_cov, o_orchard_cov, o_clean_gap, o_growth]).astype(jnp.float32)
 
     return global_state
+
+
+# ---------------------------------------------------------------------------------------------
+# 599J: Harvest (harvest_common_open). Observed-only suffix from the orchestrator memory
+# (env state seen_item / seen_t), same rules as Cleanup's o_* values.
+HARVEST_NAMES = ("apples", "agents_in_orchard", "time", "o_apples", "o_orchard_cov")
+ORCHARD_RADIUS = 2
+
+
+def orchard_zone_mask(env, radius=ORCHARD_RADIUS):
+    """Boolean (rows, cols) mask of cells within `radius` (Chebyshev) of an apple-capable cell."""
+    rows, cols = env.GRID_SIZE_ROW, env.GRID_SIZE_COL
+    cells = np.asarray(env.SPAWNS_APPLE).reshape(-1, 2)
+    m = np.zeros((rows, cols), dtype=bool)
+    for r, c in cells:
+        m[max(0, r - radius):r + radius + 1, max(0, c - radius):c + radius + 1] = True
+    return m
+
+
+def make_harvest_global_state(env):
+    """global_state(env_state) -> float32[len(HARVEST_NAMES)] for a raw Harvest env.
+      apples             apples on the map / apple-capable cells (true; logged only)
+      agents_in_orchard  share of agents within ORCHARD_RADIUS of an apple-capable cell (reported positions)
+      time               inner_t / num_inner_steps
+      o_apples           share of recently seen apple-capable cells holding an apple (0 if none seen)
+      o_orchard_cov      share of apple-capable cells seen in the last K steps"""
+    cells = jnp.asarray(env.SPAWNS_APPLE)
+    zone = jnp.asarray(orchard_zone_mask(env))
+    K = int(env.orchestrator_recent_steps)
+    episode_len = float(env.num_inner_steps)
+    apple = 3  # Items.apple in harvest_open
+
+    def global_state(state):
+        apples = jnp.mean(state.grid[cells[:, 0], cells[:, 1]] == apple)
+        in_orchard = jnp.mean(zone[state.agent_locs[:, 0], state.agent_locs[:, 1]].astype(jnp.float32))
+        t = state.inner_t / episode_len
+        rec = (state.seen_t >= state.inner_t - K)[cells[:, 0], cells[:, 1]]
+        seen_apple = rec & (state.seen_item[cells[:, 0], cells[:, 1]] == apple)
+        o_apples = seen_apple.sum() / jnp.maximum(rec.sum(), 1)
+        return jnp.stack([apples, in_orchard, t, o_apples, rec.mean()]).astype(jnp.float32)
+
+    return global_state
+
+
+def global_state_spec(env):
+    """(global_state_fn, names) for a raw Cleanup or Harvest env."""
+    if hasattr(env, "POTENTIAL_DIRT"):
+        return make_cleanup_global_state(env), SUFFIX_NAMES
+    if hasattr(env, "SPAWNS_APPLE"):
+        return make_harvest_global_state(env), HARVEST_NAMES
+    raise NotImplementedError(f"no global state for {type(env).__name__}")

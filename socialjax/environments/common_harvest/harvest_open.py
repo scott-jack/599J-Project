@@ -41,6 +41,11 @@ class State:
 
     freeze: jnp.ndarray
     reborn_locs: jnp.ndarray
+    # 599J: orchestrator memory, built only from what the agents saw (union of their
+    # views): last-seen item per map cell and the step it was last seen (-1e6 = never).
+    # Does not affect dynamics or observations.
+    seen_item: jnp.ndarray = None
+    seen_t: jnp.ndarray = None
 
 @chex.dataclass
 class EnvParams:
@@ -192,6 +197,7 @@ class Harvest_open(MultiAgentEnv):
         jit=True,
         obs_size=11,
         cnn=True,
+        orchestrator_recent_steps=50,  # 599J: orchestrator treats cells seen in the last K steps as current.
         map_ASCII = [
                 "AAA    A      A    AAA",
                 "AA    AAA    AAA    AA",
@@ -245,6 +251,7 @@ class Harvest_open(MultiAgentEnv):
         self.GRID_SIZE_COL = grid_size[1]
         self.OBS_SIZE = obs_size
         self.PADDING = self.OBS_SIZE - 1
+        self.orchestrator_recent_steps = int(orchestrator_recent_steps)  # 599J
         self.num_inner_steps = num_inner_steps
         self.num_outer_steps = num_outer_steps
 
@@ -677,6 +684,24 @@ class Harvest_open(MultiAgentEnv):
 
 
             return x, y
+
+        def _seen_mask(agent_locs):
+            """599J: bool[R, C], map cells inside any agent's view window (what the agents report)."""
+            x0, y0 = jax.vmap(_get_obs_point)(agent_locs)
+            x0, y0 = x0 - self.PADDING, y0 - self.PADDING  # top-left corner in map coordinates
+            rows = jnp.arange(self.GRID_SIZE_ROW)[None, :]
+            cols = jnp.arange(self.GRID_SIZE_COL)[None, :]
+            in_r = (rows >= x0[:, None]) & (rows < x0[:, None] + self.OBS_SIZE)
+            in_c = (cols >= y0[:, None]) & (cols < y0[:, None] + self.OBS_SIZE)
+            return jnp.any(in_r[:, :, None] & in_c[:, None, :], axis=0)
+
+        def _update_memory(state):
+            """599J: write what the agents see now into the orchestrator memory (cells with an agent skipped)."""
+            seen = _seen_mask(state.agent_locs) & (state.grid < len(Items))
+            return state.replace(
+                seen_item=jnp.where(seen, state.grid, state.seen_item).astype(jnp.int16),
+                seen_t=jnp.where(seen, state.inner_t, state.seen_t).astype(jnp.int32),
+            )
 
         def _get_obs(state: State) -> jnp.ndarray:
             '''
@@ -1244,6 +1269,10 @@ class Harvest_open(MultiAgentEnv):
             
             AppleCount = jnp.sum(state.grid == Items.apple)
             info["AppleCount_info"] = jnp.zeros((self.num_agents, 1)).squeeze() + AppleCount
+            # 599J: per-agent counters (same names as the Cleanup env)
+            info["apples_eaten"] = apple_matches.reshape(-1).astype(jnp.float32)
+            info["zap_action"] = (actions.reshape(-1) == Actions.zap_forward).astype(jnp.int32)
+            info["zapped"] = reborn_players.reshape(-1).astype(jnp.int32)
             
             
             state_nxt = State(
@@ -1254,7 +1283,9 @@ class Harvest_open(MultiAgentEnv):
                 grid=state.grid,
                 apples=state.apples,
                 freeze=state.freeze,
-                reborn_locs=state.reborn_locs
+                reborn_locs=state.reborn_locs,
+                seen_item=state.seen_item,
+                seen_t=state.seen_t,
             )
 
             # now calculate if done for inner or outer episode
@@ -1277,6 +1308,7 @@ class Harvest_open(MultiAgentEnv):
             # done = [reset_outer for _ in self.agents]
             done["__all__"] = reset_outer
 
+            state = _update_memory(state)  # 599J: after the reset choice, before the obs
             obs = _get_obs(state)
             rewards = jnp.where(
                 reset_inner,
@@ -1358,13 +1390,15 @@ class Harvest_open(MultiAgentEnv):
                 apples=apple_pos,
 
                 freeze=freeze,
-                reborn_locs = agent_locs
+                reborn_locs = agent_locs,
+                seen_item=jnp.zeros((self.GRID_SIZE_ROW, self.GRID_SIZE_COL), jnp.int16),
+                seen_t=jnp.full((self.GRID_SIZE_ROW, self.GRID_SIZE_COL), -10 ** 6, jnp.int32),
             )
 
         def reset(
             key: jnp.ndarray
         ) -> Tuple[jnp.ndarray, State]:
-            state = _reset_state(key)
+            state = _update_memory(_reset_state(key))  # 599J
             obs = _get_obs(state)
             return obs, state
         ################################################################################

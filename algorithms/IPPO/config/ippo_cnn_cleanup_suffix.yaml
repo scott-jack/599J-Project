@@ -10,6 +10,11 @@ defaults:
                             # | A3I / A3R / A3Rs (A3 + identity / reputation planes). See suffix/conditions.py.
 "PARAMETER_SHARING": False  # independent selfish agents: one network per agent
 
+# A3oF: orchestrator forecast of the group's reward over the next FORECAST_HORIZON steps (suffix/forecast.py).
+"FORECAST_HORIZON": 200
+"FORECAST_SCALE": 10.0   # forecast = scale * mean reward per agent-step (Cleanup: 1 per apple)
+"FORECAST_STEPS": 20     # full-batch Adam steps per rollout
+
 "ENV_KWARGS":
   "num_agents": 7
   "num_inner_steps": 1000

@@ -37,6 +37,9 @@ Based on algorithms/IPPO/ippo_cnn_cleanup.py (stock). Differences, all on purpos
                                 apple pointer access an agent has / would have; any condition)
        o_pollution_abs_err      |observed-only pollution estimate - true pollution|, mean
        gs_o_*                   observed-only estimates (orchestrator memory), mean
+       forecast_mse, forecast_r2, forecast_mean, forecast_target_mean   (A3oF) orchestrator forecast fit
+Also runs Harvest (ENV_NAME harvest_common_open; config ippo_cnn_harvest_suffix.yaml) with conditions
+A0, A3o, A3oF. Cleanup-only metrics are skipped there.
 Rewards are not changed.
 """
 import jax
@@ -51,8 +54,12 @@ from pathlib import Path
 import wandb
 
 from algorithms.utils import ActorCritic, Transition
-from suffix.conditions import apply_condition, check_condition, condition_env_kwargs, uses_suffix
-from suffix.global_state import SUFFIX_DIM, SUFFIX_NAMES, make_cleanup_global_state, river_zone_mask
+from suffix.conditions import (HARVEST_CONDITIONS, apply_condition, check_condition, condition_env_kwargs,
+                               uses_forecast, uses_suffix)
+from suffix.forecast import agent_suffix, fit_forecaster, forecast_targets, init_forecaster
+from suffix.global_state import SUFFIX_NAMES, global_state_spec, river_zone_mask
+import glob
+import os
 from suffix.network import SuffixActorCritic
 
 N_BINS = 10
@@ -80,13 +87,22 @@ def make_train(config):
     condition = config.get("CONDITION", "A0")
     check_condition(condition)
     assert not config["PARAMETER_SHARING"], "599J runs use separate networks per agent (PARAMETER_SHARING=False)."
-    # The condition decides the extra obs planes. Written into config so the
-    # evaluation env (built by the runner from ENV_KWARGS) matches training.
-    config["ENV_KWARGS"].update(condition_env_kwargs(condition))
+    is_cleanup = config["ENV_NAME"] == "clean_up"
+    if is_cleanup:
+        # The condition decides the extra obs planes. Written into config so the
+        # evaluation env (built by the runner from ENV_KWARGS) matches training.
+        config["ENV_KWARGS"].update(condition_env_kwargs(condition))
+    else:
+        assert condition in HARVEST_CONDITIONS, f"{condition} is Cleanup-only; Harvest runs {HARVEST_CONDITIONS}"
 
     raw_env = socialjax.make(config["ENV_NAME"], **config["ENV_KWARGS"])
-    gs_fn = make_cleanup_global_state(raw_env)
-    river_zone = jnp.asarray(river_zone_mask(raw_env))
+    gs_fn, gs_names = global_state_spec(raw_env)
+    gs_dim = len(gs_names)
+    river_zone = jnp.asarray(river_zone_mask(raw_env)) if is_cleanup else None
+    forecast = uses_forecast(condition)
+    f_horizon = int(config.get("FORECAST_HORIZON", 200))
+    f_scale = float(config.get("FORECAST_SCALE", 10.0))
+    f_steps = int(config.get("FORECAST_STEPS", 20))
     n_agents = raw_env.num_agents
     episode_len = config["ENV_KWARGS"]["num_inner_steps"]
 
@@ -96,6 +112,8 @@ def make_train(config):
     # Episode-phase bins are meaningful only if one rollout = one episode, aligned
     # (fixed-length episodes, all envs reset together).
     log_bins = config["NUM_STEPS"] == episode_len and episode_len % N_BINS == 0
+    if forecast:
+        assert config["NUM_STEPS"] == episode_len, "A3oF needs episode-aligned rollouts (NUM_STEPS == num_inner_steps)"
 
     env = LogWrapper(raw_env, replace_info=False)
     obs_shape = env.observation_space()[0].shape
@@ -105,12 +123,18 @@ def make_train(config):
         return config["LR"] * frac
 
     def batched_gs(env_state):
-        return jax.vmap(gs_fn)(env_state.env_state)  # [NUM_ENVS, SUFFIX_DIM]
+        return jax.vmap(gs_fn)(env_state.env_state)  # [NUM_ENVS, gs_dim]
+
+    def make_suffix(gs, fstate):
+        return agent_suffix(condition, gs, gs_names, fstate.params if forecast else None)
 
     def train(rng):
         network = build_networks(condition, n_agents, env.action_space().n, config["ACTIVATION"])
         init_img = jnp.zeros((1, *obs_shape))
-        init_suffix = apply_condition(condition, jnp.zeros((1, SUFFIX_DIM))) if uses_suffix(condition) else None
+        rng, _rng = jax.random.split(rng)
+        n_obs_suffix = apply_condition(condition, jnp.zeros((1, gs_dim)), gs_names).shape[-1] if uses_suffix(condition) else 0
+        fstate = init_forecaster(_rng, n_obs_suffix) if forecast else None
+        init_suffix = make_suffix(jnp.zeros((1, gs_dim)), fstate) if uses_suffix(condition) else None
         init_x = make_agent_obs(condition, init_img, init_suffix)
         network_params = []
         for i in range(n_agents):
@@ -134,8 +158,8 @@ def make_train(config):
 
         def _update_step(runner_state, unused):
             def _env_step(runner_state, unused):
-                train_state, env_state, last_obs, last_gs, update_step, rng = runner_state
-                suffix = apply_condition(condition, last_gs) if uses_suffix(condition) else None
+                train_state, env_state, last_obs, last_gs, update_step, rng, fstate = runner_state
+                suffix = make_suffix(last_gs, fstate) if uses_suffix(condition) else None
 
                 rng, _rng = jax.random.split(rng)
                 agent_keys = jax.random.split(_rng, n_agents)
@@ -157,8 +181,9 @@ def make_train(config):
                 )
                 new_gs = batched_gs(env_state)
                 # Zapped agents still stand where they were hit (respawn is applied next step).
-                locs = env_state.env_state.agent_locs  # [NUM_ENVS, n_agents, 3]
-                info["zapped_at_river"] = info["zapped"] * river_zone[locs[..., 0], locs[..., 1]]
+                if is_cleanup:
+                    locs = env_state.env_state.agent_locs  # [NUM_ENVS, n_agents, 3]
+                    info["zapped_at_river"] = info["zapped"] * river_zone[locs[..., 0], locs[..., 1]]
 
                 done = [v for v in done.values()]
                 transition = []
@@ -167,14 +192,14 @@ def make_train(config):
                     transition.append(
                         Transition(done[i], env_act[i], value[i], reward[:, i], log_prob[i], agent_obs[i], info_i)
                     )
-                runner_state = (train_state, env_state, obsv, new_gs, update_step, rng)
+                runner_state = (train_state, env_state, obsv, new_gs, update_step, rng, fstate)
                 # last_gs is the state the agents saw at this step.
                 return runner_state, (transition, last_gs)
 
             runner_state, (traj_batch, gs_traj) = jax.lax.scan(_env_step, runner_state, None, config["NUM_STEPS"])
 
-            train_state, env_state, last_obs, last_gs, update_step, rng = runner_state
-            last_suffix = apply_condition(condition, last_gs) if uses_suffix(condition) else None
+            train_state, env_state, last_obs, last_gs, update_step, rng, fstate = runner_state
+            last_suffix = make_suffix(last_gs, fstate) if uses_suffix(condition) else None
             last_obs_batch = jnp.transpose(last_obs, (1, 0, 2, 3, 4))
             last_val = jnp.stack(
                 [
@@ -263,55 +288,84 @@ def make_train(config):
             metric = jax.tree.map(lambda *xs: jnp.mean(jnp.stack(xs)), *agent_metrics)
             returns = jnp.stack([m["returned_episode_returns"] for m in agent_metrics])
             metric["collective_return"] = returns.sum() / episode_len
-            metric["clean_actions_per_agent"] = metric["clean_action_info"] * episode_len
-            metric["clean_hits_per_agent"] = metric["clean_hits"] * episode_len
             metric["zap_actions_per_agent"] = metric["zap_action"] * episode_len
             metric["zap_hits_per_episode"] = metric["zapped"] * episode_len * n_agents
-            metric["zap_hit_low_rep_share"] = metric["zapped_low_rep"] / (
-                metric["zapped_low_rep"] + metric["zapped_high_rep"] + 1e-8)
-            metric["zap_hit_river_share"] = metric["zapped_at_river"] / (metric["zapped"] + 1e-8)
+            metric["apples_eaten_per_agent"] = metric["apples_eaten"] * episode_len
             metric["equality"] = 1.0 - gini(returns)
-            metric["view_size_mean"] = metric["view_size"]
-            metric["clean_rate_assigned"] = metric["clean_hits_assigned"] / (metric["assigned"] + 1e-8)
-            metric["clean_rate_unassigned"] = (metric["clean_hits"] - metric["clean_hits_assigned"]) / (
-                1.0 - metric["assigned"] + 1e-8)
-            metric["pointer_access_rate"] = metric["pointer_access"]
+            if is_cleanup:
+                metric["clean_actions_per_agent"] = metric["clean_action_info"] * episode_len
+                metric["clean_hits_per_agent"] = metric["clean_hits"] * episode_len
+                metric["zap_hit_low_rep_share"] = metric["zapped_low_rep"] / (
+                    metric["zapped_low_rep"] + metric["zapped_high_rep"] + 1e-8)
+                metric["zap_hit_river_share"] = metric["zapped_at_river"] / (metric["zapped"] + 1e-8)
+                metric["view_size_mean"] = metric["view_size"]
+                metric["clean_rate_assigned"] = metric["clean_hits_assigned"] / (metric["assigned"] + 1e-8)
+                metric["clean_rate_unassigned"] = (metric["clean_hits"] - metric["clean_hits_assigned"]) / (
+                    1.0 - metric["assigned"] + 1e-8)
+                metric["pointer_access_rate"] = metric["pointer_access"]
             for k in range(n_agents):
                 metric[f"return_agent_{k}"] = returns[k]
 
-            pollution = gs_traj[..., 0]  # [NUM_STEPS, NUM_ENVS]
-            for j, name in enumerate(SUFFIX_NAMES):
+            for j, name in enumerate(gs_names):
                 metric[f"gs_{name}"] = gs_traj[..., j].mean()
-            metric["o_pollution_abs_err"] = jnp.abs(
-                gs_traj[..., SUFFIX_NAMES.index("o_pollution")] - pollution).mean()
-            metric["frac_steps_polluted"] = (pollution >= raw_env.thresholdDepletion).mean()
+            apples_traj = gs_traj[..., gs_names.index("apples")]  # [NUM_STEPS, NUM_ENVS]
+            if is_cleanup:
+                pollution = gs_traj[..., 0]
+                metric["o_pollution_abs_err"] = jnp.abs(
+                    gs_traj[..., SUFFIX_NAMES.index("o_pollution")] - pollution).mean()
+                metric["frac_steps_polluted"] = (pollution >= raw_env.thresholdDepletion).mean()
+            else:
+                metric["o_apples_abs_err"] = jnp.abs(gs_traj[..., gs_names.index("o_apples")] - apples_traj).mean()
             if log_bins:
-                metric["start_pollution"] = pollution[0].mean()  # rollout step 0 = episode step 0
-                p_bins = pollution.reshape(N_BINS, -1).mean(axis=1)
-                a_bins = gs_traj[..., 1].reshape(N_BINS, -1).mean(axis=1)
+                a_bins = apples_traj.reshape(N_BINS, -1).mean(axis=1)
                 for k in range(N_BINS):
-                    metric[f"pollution_bin_{k}"] = p_bins[k]
                     metric[f"apples_bin_{k}"] = a_bins[k]
+                if is_cleanup:
+                    metric["start_pollution"] = pollution[0].mean()  # rollout step 0 = episode step 0
+                    p_bins = pollution.reshape(N_BINS, -1).mean(axis=1)
+                    for k in range(N_BINS):
+                        metric[f"pollution_bin_{k}"] = p_bins[k]
+
+            # A3oF: fit the orchestrator's forecast on this rollout (used from the next rollout on).
+            if forecast:
+                rewards = jnp.stack([traj_batch[i].reward for i in range(n_agents)], axis=-1)  # [T, E, N]
+                y = forecast_targets(rewards.astype(jnp.float32), f_horizon, f_scale).reshape(-1)
+                x = apply_condition(condition, gs_traj, gs_names).reshape(y.shape[0], -1)
+                fstate, f_metrics = fit_forecaster(fstate, x, y, f_steps)
+                metric.update(f_metrics)
 
             metric["update_step"] = update_step
             metric["env_step"] = update_step * config["NUM_STEPS"] * config["NUM_ENVS"]
             jax.debug.callback(lambda m: wandb.log(m), metric)
 
-            runner_state = (train_state, env_state, last_obs, last_gs, update_step, rng)
+            runner_state = (train_state, env_state, last_obs, last_gs, update_step, rng, fstate)
             return runner_state, metric
 
         rng, _rng = jax.random.split(rng)
-        runner_state = (train_state, env_state, obsv, gs0, 0, _rng)
+        runner_state = (train_state, env_state, obsv, gs0, 0, _rng, fstate)
         runner_state, metric = jax.lax.scan(_update_step, runner_state, None, config["NUM_UPDATES"])
-        return {"runner_state": runner_state, "metrics": metric}
+        out = {"runner_state": runner_state, "metrics": metric}
+        if forecast:
+            out["extra_params"] = {"forecaster": runner_state[6].params}  # saved by the runner
+        return out
 
     return train
+
+
+def load_forecaster(ckpt_dir):
+    """A3oF: the orchestrator's forecaster parameters saved next to the agent checkpoints."""
+    from algorithms.utils.io_utils import load_params
+    files = glob.glob(os.path.join(ckpt_dir, "*_forecaster.pkl"))
+    assert len(files) == 1, f"expected one *_forecaster.pkl in {ckpt_dir}, found {files}"
+    return load_params(files[0])
 
 
 def evaluate(params, env, save_path, config):
     """Render one episode of the trained agents to a GIF (same suffix as in training)."""
     condition = config.get("CONDITION", "A0")
-    gs_fn = jax.jit(make_cleanup_global_state(env))
+    gs_raw, gs_names = global_state_spec(env)
+    gs_fn = jax.jit(gs_raw)
+    fparams = load_forecaster(os.path.dirname(save_path)) if uses_forecast(condition) else None
     network = build_networks(condition, env.num_agents, env.action_space().n, config.get("ACTIVATION", "relu"))
     apply_fns = [jax.jit(network[i].apply) for i in range(env.num_agents)]
     step_fn = jax.jit(env.step)
@@ -320,11 +374,11 @@ def evaluate(params, env, save_path, config):
     rng, _rng = jax.random.split(rng)
     obs, state = env.reset(_rng)
     pics = [env.render(state)]
-    root_dir = Path("evaluation/cleanup")
+    root_dir = Path("evaluation/cleanup" if hasattr(env, "POTENTIAL_DIRT") else "evaluation/harvest")
     root_dir.mkdir(parents=True, exist_ok=True)
 
     for _ in range(config["GIF_NUM_FRAMES"]):
-        suffix = apply_condition(condition, gs_fn(state)[None]) if uses_suffix(condition) else None
+        suffix = agent_suffix(condition, gs_fn(state)[None], gs_names, fparams) if uses_suffix(condition) else None
         actions = []
         for i in range(env.num_agents):
             img = jnp.expand_dims(obs[i], axis=0)
