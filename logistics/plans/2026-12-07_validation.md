@@ -26,13 +26,12 @@ Source: the team synthesis "Cleanup paper: synthesis and 24-hour compute plan" (
   - Forced deviations: the cleaner runs the eater's network, or the eater runs the cleaner's.
   - Masking: the cleaner's suffix shows a clean river, or dirt is hidden from its view.
   - Trigger sweeps: suffix pollution, and own apple count when visible.
-- **`scripts/queue_validation.sh`:** smoke runs, then 47 runs in the plan's order, then evaluation and probes. `LANE=0/1` splits the runs across two GPUs.
+- **`scripts/queue_validation.sh`:** smoke runs, then 44 runs in the plan's order, then evaluation. Row 2 (probes) runs separately on the N=7 A3-t-noinv checkpoints. `LANE=0/1` splits the runs across two GPUs.
 
 ## Runs (default: N=7, start 0.42, 7×7 view, γ 0.99, 1e8 steps)
 | Plan row | Runs | Seeds | Note |
 | --- | --- | --- | --- |
 | 1 | A2-t-noinv | 6 | Compare with A3-t-noinv |
-| 1b (added) | A3-t-noinv, this code | 3 | Same-code reference for row 1, and probe targets. Andrew's code and checkpoints are not in the repo |
 | 3 | A0-noinv, 3e8 steps | 2 | Does A0 learn to clean given more time? |
 | 4 | A0 + common / SVO 45° / IA, counter visible | 3 each | Shaped baselines, stock observation |
 | 5 | The same, noinv | 3 each | |
@@ -41,10 +40,10 @@ Source: the team synthesis "Cleanup paper: synthesis and 24-hour compute plan" (
 | 8 | The same pair in Caleb's setting (U[0.2,0.6] start, 5×5, γ 0.999, 3e8) | 3 each | |
 | 9 | A3-t-noinv, N=2 | 3 | |
 
-**Cost.** About 32 GPU-hours if a 1e8 N=7 run takes 35 min (the pilot's speed), roughly $22 at $0.69/h. That is about 16 h on two pods. The team plan assumed about 25 min per run (22 GPU-h); the smoke stage measures the real speed.
+**Cost.** About 30 GPU-hours if a 1e8 N=7 run takes 35 min (the pilot's speed), roughly $21 at $0.69/h. That is about 10 h each on three pods. The team plan assumed about 25 min per run (22 GPU-h); the smoke stage measures the real speed.
 
 ## Open items
 - **River held** follows the earlier write-ups: the mean of `pollution_bin_9` (the last tenth of the episode) over the last 10 training updates, held if at most 0.5. No exact cutoff is written down there; their held seeds sit at 0.41–0.46 and unheld ones at 0.77–0.87, so any cutoff from 0.47 to 0.76 gives the same calls (`--held-max`, `--held-updates`).
-- **Andrew's checkpoints.** To probe his A3-t-noinv runs, his code must load with `diag_rollout.load_run`: the same network, and a suffix of 3 values (time dropped) or 4 (time zeroed). Otherwise row 2 runs on the row-1b checkpoints.
+- **Andrew's checkpoints.** To probe his A3-t-noinv runs, his code must load with `diag_rollout.load_run`: the same network, and a suffix of 3 values (time dropped) or 4 (time zeroed). If not, the probe script needs a small loader change.
 - **IA parameters.** α = 5, β = 0.05, λ = 0.975 are Hughes et al. defaults; confirm with the team.
 - **Units.** All evaluation numbers are apples per agent per episode, as the team proposed.

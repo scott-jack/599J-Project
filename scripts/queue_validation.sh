@@ -29,7 +29,6 @@ CAL="GAMMA=0.999 TOTAL_TIMESTEPS=3e8 ENV_KWARGS.obs_size=5 ENV_KWARGS.initial_di
 # "plan_row|condition|seeds|reward|tag|est_min_per_run|overrides"   (priority order; later overrides win)
 JOBS=(
   "1|A2-t|0 1 2 3 4 5|individual|noinv_v7_s042_1e8|35|$V $NI"
-  "1b|A3-t|0 1 2|individual|noinv_v7_s042_1e8|35|$V $NI"
   "3|A0|0 1|individual|noinv_v7_s042_3e8|105|$V $NI TOTAL_TIMESTEPS=3e8"
   "4|A0|0 1 2|common|v7_s042_1e8|35|$V"
   "4|A0|0 1 2|individual|svo_v7_s042_1e8|35|$V $SVO"
@@ -107,7 +106,7 @@ for i in "${ORDER[@]}"; do
   run "$cond" "$seed" "$reward" "$tag" $ov
 done
 
-# Evaluation (256 episodes per run) and probes, on this pod's GPU. Results also go to the queue log.
+# Evaluation (256 episodes per run), on this pod's GPU. Results also go to the queue log.
 if [ -z "$SKIP_EVAL" ] && [ -z "$DRY_RUN" ]; then
   mkdir -p "$OUT/eval"
   echo "EVAL start $(date -u +%H:%MZ)"
@@ -120,9 +119,8 @@ if [ -z "$SKIP_EVAL" ] && [ -z "$DRY_RUN" ]; then
   # shellcheck disable=SC2046
   PYTHONPATH=. $PY scripts/eval_runs.py --episodes 256 --json "$OUT/eval/eval_lane${LANE:-all}.json" \
     $(cat "$LIST") 2>&1 | grep -v -i warn
-  # shellcheck disable=SC2046
-  PYTHONPATH=. $PY scripts/probe_runs.py --episodes 128 $(grep "_A3-t_s[0-9]_noinv_v7_s042_1e8_" "$LIST") \
-    2>&1 | grep -v -i warn
+  # Row 2 (probes) targets the A3-t-noinv checkpoints from the N=7 runs, which are not in this queue:
+  #   PYTHONPATH=. python scripts/probe_runs.py --episodes 128 <A3-t-noinv run dirs>
   echo "EVAL done $(date -u +%H:%MZ)"
 fi
 echo ALL_DONE
