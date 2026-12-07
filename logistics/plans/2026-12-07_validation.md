@@ -19,7 +19,7 @@ Source: the team synthesis "Cleanup paper: synthesis and 24-hour compute plan" (
   - SocialJax already had an IA option, but it applies no smoothing and gives every agent −(α+β)(N−1) ≈ −30 on any step when nobody eats. So it is not used here.
 - **SVO 45° and common reward:** SocialJax's own options (`svo=True`, w 0.5; `reward=common`), unchanged.
 - **`scripts/eval_runs.py`:**
-  - Per seed, from 256 evaluation episodes: apples per agent, the lowest agent's apples, Gini, river held, clean hits, number of cleaners.
+  - Per seed, from 256 evaluation episodes: apples per agent, the lowest agent's apples, Gini, clean hits, number of cleaners. River held comes from training metrics, as in earlier work (below).
   - Per condition: IQM with a 95% bootstrap CI over seeds.
   - `--compare A B`: exact two-sided rank-sum test (6 vs 6 with complete separation gives p = 0.0022).
 - **`scripts/probe_runs.py` (row 2):**
@@ -44,7 +44,7 @@ Source: the team synthesis "Cleanup paper: synthesis and 24-hour compute plan" (
 **Cost.** About 32 GPU-hours if a 1e8 N=7 run takes 35 min (the pilot's speed), roughly $22 at $0.69/h. That is about 16 h on two pods. The team plan assumed about 25 min per run (22 GPU-h); the smoke stage measures the real speed.
 
 ## Open items
-- **River held definition.** `eval_runs.py` counts a seed as holding the river if pollution is below 0.4 for at least 50% of steps 500–999 in evaluation. Andrew's notes use the last 10 training updates. Align before comparing counts (`--held-from`, `--held-share`).
+- **River held** follows the earlier write-ups: the mean of `pollution_bin_9` (the last tenth of the episode) over the last 10 training updates, held if at most 0.5. No exact cutoff is written down there; their held seeds sit at 0.41–0.46 and unheld ones at 0.77–0.87, so any cutoff from 0.47 to 0.76 gives the same calls (`--held-max`, `--held-updates`).
 - **Andrew's checkpoints.** To probe his A3-t-noinv runs, his code must load with `diag_rollout.load_run`: the same network, and a suffix of 3 values (time dropped) or 4 (time zeroed). Otherwise row 2 runs on the row-1b checkpoints.
 - **IA parameters.** α = 5, β = 0.05, λ = 0.975 are Hughes et al. defaults; confirm with the team.
 - **Units.** All evaluation numbers are apples per agent per episode, as the team proposed.
