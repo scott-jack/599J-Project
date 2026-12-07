@@ -26,7 +26,7 @@ Source: the team synthesis "Cleanup paper: synthesis and 24-hour compute plan" (
   - Forced deviations: the cleaner runs the eater's network, or the eater runs the cleaner's.
   - Masking: the cleaner's suffix shows a clean river, or dirt is hidden from its view.
   - Trigger sweeps: suffix pollution, and own apple count when visible.
-- **`scripts/queue_validation.sh`:** smoke runs, then 48 runs in priority order, then evaluation. Row 2 (probes) runs separately on the N=7 A3-t-noinv checkpoints. `LANE=0/1` splits the runs across two GPUs.
+- **`scripts/queue_validation.sh`:** smoke runs, then 48 runs in priority order, then evaluation. After evaluation, each lane runs the row-2 probes on its own row-0 shared-information runs (`probes_laneK.txt`). `NLANES=3 LANE=k` splits the runs across three pods.
 
 ## Runs (default: N=7, start pollution uniform 0.40–0.50 per episode reset, 7×7 view, γ 0.99, 1e8 steps)
 The team chose a random start instead of the fixed 0.42 (Dec 7), so every run starts in the dead-start regime (67–84 dirty cells, always above the threshold) without the same start every episode. The headline pair is rerun in this setting first, so row 1's control has a same-setting reference.
@@ -47,6 +47,6 @@ The team chose a random start instead of the fixed 0.42 (Dec 7), so every run st
 
 ## Open items
 - **River held** follows the earlier write-ups: the mean of `pollution_bin_9` (the last tenth of the episode) over the last 10 training updates, held if at most 0.5. No exact cutoff is written down there; their held seeds sit at 0.41–0.46 and unheld ones at 0.77–0.87, so any cutoff from 0.47 to 0.76 gives the same calls (`--held-max`, `--held-updates`).
-- **Andrew's checkpoints.** To probe his A3-t-noinv runs, his code must load with `diag_rollout.load_run`: the same network, and a suffix of 3 values (time dropped) or 4 (time zeroed). If not, the probe script needs a small loader change.
+- **Probes** run on our own row-0 shared-information checkpoints (2 per lane, 6 in all); outside checkpoints are not assumed.
 - **IA parameters.** α = 5, β = 0.05, λ = 0.975 are Hughes et al. defaults; confirm with the team.
 - **Units.** All evaluation numbers are apples per agent per episode, as the team proposed.

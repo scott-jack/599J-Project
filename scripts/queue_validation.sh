@@ -122,8 +122,17 @@ if [ -z "$SKIP_EVAL" ] && [ -z "$DRY_RUN" ]; then
   # shellcheck disable=SC2046
   PYTHONPATH=. $PY scripts/eval_runs.py --episodes 256 --json "$OUT/eval/eval_lane${LANE:-all}.json" \
     $(cat "$LIST") 2>&1 | grep -v -i warn
-  # Row 2 (probes) targets the A3-t-noinv checkpoints from the N=7 runs, which are not in this queue:
-  #   PYTHONPATH=. python scripts/probe_runs.py --episodes 128 <A3-t-noinv run dirs>
+  # Row 2 (probes): on this lane's row-0 shared-information runs (no outside checkpoints).
+  PROBE=$(for i in "${ORDER[@]}"; do
+    if [ -n "$LANE" ] && [ $(( i % ${NLANES:-2} )) != "$LANE" ]; then continue; fi
+    IFS='|' read -r row cond seed reward tag est ov <<< "${RUNS[$i]}"
+    [ "$row" = 0 ] && [ "$cond" = A3-t ] && ls -dt "$OUT"/runs/*cleanup_suffix_${cond}_s${seed}_${tag}_* 2>/dev/null | head -1
+  done)
+  if [ -n "$PROBE" ]; then
+    echo "PROBES start $(date -u +%H:%MZ)"
+    # shellcheck disable=SC2086
+    PYTHONPATH=. $PY scripts/probe_runs.py --episodes 128 $PROBE 2>&1 | grep -v -i warn | tee "$OUT/eval/probes_lane${LANE:-all}.txt"
+  fi
   echo "EVAL done $(date -u +%H:%MZ)"
 fi
 echo ALL_DONE
