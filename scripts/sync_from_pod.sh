@@ -12,14 +12,21 @@ IP=$1; PORT=$2; DEST=$3; QLOG=${4:-queue.log}; MAX_HOURS=${5:-24}
 mkdir -p "$DEST/runs"; DEST="$(cd "$DEST" && pwd)"
 E="ssh -o BatchMode=yes -o ConnectTimeout=20 -i $HOME/.ssh/id_ed25519 -p $PORT"; H=root@$IP
 END=$(( $(date +%s) + MAX_HOURS * 3600 ))
-sync_once() { rsync -a -e "$E" "$H:/workspace/599j/runs/" "$DEST/runs/" && rsync -a -e "$E" "$H:/workspace/$QLOG" "$DEST/" 2>/dev/null; }
+# QLOG is relative to /workspace (e.g. 599j/queue_lane0.log); the eval folder is copied too when present.
+QBASE=$(basename "$QLOG")
+sync_once() {
+  rsync -a -e "$E" "$H:/workspace/599j/runs/" "$DEST/runs/" || return 1
+  rsync -a -e "$E" "$H:/workspace/$QLOG" "$DEST/" 2>/dev/null
+  rsync -a -e "$E" "$H:/workspace/599j/eval/" "$DEST/eval/" 2>/dev/null
+  return 0
+}
 while true; do
   if sync_once; then echo "$(date -u +%m-%d\ %H:%MZ) synced: $(find "$DEST/runs" -type f | wc -l | tr -d ' ') files"
   else echo "$(date -u +%m-%d\ %H:%MZ) sync failed (pod unreachable?)"; fi
-  if grep -qx ALL_DONE "$DEST/$QLOG" 2>/dev/null; then
+  if grep -qx ALL_DONE "$DEST/$QBASE" 2>/dev/null; then
     sync_once
     remote=$($E $H 'find /workspace/599j/runs -type f | wc -l' | tr -d ' '); local_n=$(find "$DEST/runs" -type f | wc -l | tr -d ' ')
-    echo "FINAL: remote $remote files, local $local_n files"; grep -E "RESULT|SKIP" "$DEST/$QLOG" | grep -v smoke
+    echo "FINAL: remote $remote files, local $local_n files"; grep -E "RESULT|SKIP" "$DEST/$QBASE" | grep -v smoke
     [ "$remote" = "$local_n" ] && echo "COPY COMPLETE: safe to stop the pod" || echo "COUNT MISMATCH: run again"
     exit 0
   fi
