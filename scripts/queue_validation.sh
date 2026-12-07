@@ -10,7 +10,10 @@
 #   bash scripts/queue_validation.sh                 # smoke, then every job in priority order, then evaluation
 #   LANE=0 bash scripts/queue_validation.sh          # split across pods: LANE=k runs every run i with i % NLANES == k
 #   NLANES=3 LANE=2 bash scripts/queue_validation.sh # (NLANES defaults to 2; the smoke stage runs on lane 0 only)
-#   ONLY="0 1 2" MAX_HOURS=12 SKIP_SMOKE=1 SKIP_EVAL=1 DRY_RUN=1 WAIT_FOR=<log>
+#   ONLY="0 1 2" MAX_HOURS=12 SKIP_SMOKE=1 SKIP_EVAL=1 DRY_RUN=1 WAIT_FOR=<log> EVAL_NAME=<suffix>
+# Row 10 as a follow-up on a pod whose lane is still running (3 runs per lane with NLANES=3):
+#   ONLY="51 52 53 54 55 56 57 58 59" NLANES=3 LANE=k SKIP_SMOKE=1 EVAL_NAME=_row10 \
+#     WAIT_FOR=/workspace/599j/queue_lanek.log bash <copy of this script>   (do not git pull under a running queue)
 cd "${REPO:-/workspace/599J-Project}" || exit 1
 PY=${PY:-/workspace/venv/bin/python}
 OUT=${OUT:-/workspace/599j}
@@ -25,6 +28,7 @@ V="GAMMA=0.99 TOTAL_TIMESTEPS=1e8 GIF_NUM_FRAMES=0 ENV_KWARGS.num_agents=7 ENV_K
 NI="ENV_KWARGS.remove_apple_counter=true"
 SVO="ENV_KWARGS.svo=true ENV_KWARGS.svo_ideal_angle_degrees=45 ENV_KWARGS.svo_w=0.5"
 IA="ENV_KWARGS.inequity_aversion=true ENV_KWARGS.inequity_aversion_smoothing=0.975"
+LOW="ENV_KWARGS.initial_dirt_fraction=null ENV_KWARGS.initial_dirt_fraction_range=[0.25,0.35]"
 CAL="GAMMA=0.999 TOTAL_TIMESTEPS=3e8 ENV_KWARGS.obs_size=5 ENV_KWARGS.initial_dirt_fraction=null ENV_KWARGS.initial_dirt_fraction_range=[0.2,0.6]"
 
 # "plan_row|condition|seeds|reward|tag|est_min_per_run|overrides"   (priority order; later overrides win)
@@ -46,6 +50,12 @@ JOBS=(
   "8|A0|0 1 2|individual|noinv_v5_rand_g999_3e8|70|$V $NI $CAL"
   "9|A3-t|0 1 2|individual|noinv_n2_v7_r4050_1e8|12|$V $NI ENV_KWARGS.num_agents=2"
   "9|A0|0 1 2|individual|noinv_n2_v7_r4050_1e8|12|$V $NI ENV_KWARGS.num_agents=2"
+  # Row 10 (added Dec 7): below-threshold start U[0.25, 0.35], where apples grow from step 0 and shaped rewards
+  # get reward to work with. Tests whether SVO's failure from the dead start comes from the start or from SVO.
+  # Appended last so runs 0-50 keep their indices (and lanes) in the queue already running.
+  "10|A0|0 1 2|individual|svo_noinv_v7_r2535_1e8|35|$V $NI $SVO $LOW"
+  "10|A0|0 1 2|individual|noinv_v7_r2535_1e8|35|$V $NI $LOW"
+  "10|A3-t|0 1 2|individual|noinv_v7_r2535_1e8|35|$V $NI $LOW"
 )
 
 # Expand to one run per seed, keeping the priority order.
@@ -114,14 +124,14 @@ done
 if [ -z "$SKIP_EVAL" ] && [ -z "$DRY_RUN" ]; then
   mkdir -p "$OUT/eval"
   echo "EVAL start $(date -u +%H:%MZ)"
-  LIST="$OUT/eval/runs_lane${LANE:-all}.txt"; : > "$LIST"
+  LIST="$OUT/eval/runs_lane${LANE:-all}${EVAL_NAME}.txt"; : > "$LIST"
   for i in "${ORDER[@]}"; do  # exactly this queue's runs (older runs on the pod are left out)
     if [ -n "$LANE" ] && [ $(( i % ${NLANES:-2} )) != "$LANE" ]; then continue; fi
     IFS='|' read -r row cond seed reward tag est ov <<< "${RUNS[$i]}"
     ls -dt "$OUT"/runs/*cleanup_suffix_${cond}_s${seed}_${tag}_* 2>/dev/null | head -1 >> "$LIST"
   done
   # shellcheck disable=SC2046
-  PYTHONPATH=. $PY scripts/eval_runs.py --episodes 256 --json "$OUT/eval/eval_lane${LANE:-all}.json" \
+  PYTHONPATH=. $PY scripts/eval_runs.py --episodes 256 --json "$OUT/eval/eval_lane${LANE:-all}${EVAL_NAME}.json" \
     $(cat "$LIST") 2>&1 | grep -v -i warn
   # Row 2 (probes): on this lane's row-0 shared-information runs (no outside checkpoints).
   PROBE=$(for i in "${ORDER[@]}"; do
@@ -132,7 +142,7 @@ if [ -z "$SKIP_EVAL" ] && [ -z "$DRY_RUN" ]; then
   if [ -n "$PROBE" ]; then
     echo "PROBES start $(date -u +%H:%MZ)"
     # shellcheck disable=SC2086
-    PYTHONPATH=. $PY scripts/probe_runs.py --episodes 128 $PROBE 2>&1 | grep -v -i warn | tee "$OUT/eval/probes_lane${LANE:-all}.txt"
+    PYTHONPATH=. $PY scripts/probe_runs.py --episodes 128 $PROBE 2>&1 | grep -v -i warn | tee "$OUT/eval/probes_lane${LANE:-all}${EVAL_NAME}.txt"
   fi
   echo "EVAL done $(date -u +%H:%MZ)"
 fi

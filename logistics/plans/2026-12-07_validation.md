@@ -42,6 +42,7 @@ The team chose a random start instead of the fixed 0.42 (Dec 7), so every run st
 | 7 | dropped | | The fixed 0.47 map start lies inside the new range |
 | 8 | A3-t-noinv and A0-noinv in Caleb's setting (U[0.2,0.6] start, 5×5, γ 0.999, 3e8) | 3 each | Kept at 0.2–0.6 on purpose: it reproduces the earlier setting |
 | 9 | A3-t-noinv and A0-noinv, N=2 | 3 each | Shared information vs nothing shared with 2 agents |
+| 10 (added Dec 7) | A0-noinv + SVO 45°, A0-noinv, A3-t-noinv, start U[0.25, 0.35] | 3 each | Below the threshold, so apples grow from step 0. Tests whether SVO's failure from the dead start (0 apples, seed 2 of row 4) comes from the start or from SVO itself |
 
 **Cost.** 51 runs, about 32 GPU-hours at the pilot's speed (35 min per 1e8 N=7 run), roughly $22. On three pods: about 10–11 hours each. The smoke stage measures the real speed.
 
