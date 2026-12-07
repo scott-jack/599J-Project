@@ -38,6 +38,9 @@ Based on algorithms/IPPO/ippo_cnn_cleanup.py (stock). Differences, all on purpos
        o_pollution_abs_err      |observed-only pollution estimate - true pollution|, mean
        gs_o_*                   observed-only estimates (orchestrator memory), mean
        forecast_mse, forecast_r2, forecast_mean, forecast_target_mean   (A3oF) orchestrator forecast fit
+A2 / A2-t (shuffled control): a buffer holds the previous rollout's true global states; at every step each
+env's suffix values come from a random step of a different env in that buffer (time stays real). The
+first rollout uses the initial states. A sample of the buffer is saved as *_a2_bank.pkl for evaluation.
 Also runs Harvest (ENV_NAME harvest_common_open; config ippo_cnn_harvest_suffix.yaml) with conditions
 A0, A3o, A3oF. Cleanup-only metrics are skipped there.
 Rewards are not changed.
@@ -55,14 +58,31 @@ import wandb
 
 from algorithms.utils import ActorCritic, Transition
 from suffix.conditions import (HARVEST_CONDITIONS, apply_condition, check_condition, condition_env_kwargs,
-                               uses_forecast, uses_orchestrator, uses_suffix)
+                               uses_forecast, uses_orchestrator, uses_shuffle, uses_suffix)
 from suffix.forecast import agent_suffix, fit_forecaster, forecast_targets, init_forecaster
-from suffix.global_state import SUFFIX_NAMES, global_state_spec, river_zone_mask
+from suffix.global_state import SUFFIX_NAMES, TIME_INDEX, global_state_spec, river_zone_mask
 import glob
 import os
 from suffix.network import SuffixActorCritic
 
 N_BINS = 10
+A2_BANK_STRIDE = 10  # every 10th step of the last rollout is saved for evaluation
+
+
+def shuffled_gs(gs, bank, key):
+    """A2: for each env e, the global state of a random step of another env (e' != e) in bank [T, E, D];
+    the time component stays real."""
+    E = gs.shape[0]
+    k1, k2 = jax.random.split(key)
+    t_idx = jax.random.randint(k1, (E,), 0, bank.shape[0])
+    e_idx = (jnp.arange(E) + jax.random.randint(k2, (E,), 1, E)) % E
+    return bank[t_idx, e_idx].at[:, TIME_INDEX].set(gs[:, TIME_INDEX])
+
+
+def bank_sample(gs, bank, key):
+    """Evaluation version: bank [M, D] of saved global states from training (other episodes); gs [D]."""
+    row = bank[jax.random.randint(key, (), 0, bank.shape[0])]
+    return row.at[TIME_INDEX].set(gs[TIME_INDEX])
 
 
 def build_networks(condition, n_agents, action_dim, activation):
@@ -101,6 +121,8 @@ def make_train(config):
     gs_dim = len(gs_names)
     river_zone = jnp.asarray(river_zone_mask(raw_env)) if is_cleanup else None
     forecast = uses_forecast(condition)
+    shuffle = uses_shuffle(condition)
+    assert not shuffle or (is_cleanup and config["NUM_ENVS"] > 1), "A2 needs Cleanup and more than one env"
     f_horizon = int(config.get("FORECAST_HORIZON", 200))
     f_scale = float(config.get("FORECAST_SCALE", 10.0))
     f_steps = int(config.get("FORECAST_STEPS", 20))
@@ -126,7 +148,9 @@ def make_train(config):
     def batched_gs(env_state):
         return jax.vmap(gs_fn)(env_state.env_state)  # [NUM_ENVS, gs_dim]
 
-    def make_suffix(gs, fstate):
+    def make_suffix(gs, fstate, bank=None, key=None):
+        if shuffle and bank is not None:  # bank None: only the network-init call (shape only)
+            gs = shuffled_gs(gs, bank, key)
         return agent_suffix(condition, gs, gs_names, fstate.params if forecast else None)
 
     def train(rng):
@@ -159,8 +183,9 @@ def make_train(config):
 
         def _update_step(runner_state, unused):
             def _env_step(runner_state, unused):
-                train_state, env_state, last_obs, last_gs, update_step, rng, fstate = runner_state
-                suffix = make_suffix(last_gs, fstate) if uses_suffix(condition) else None
+                train_state, env_state, last_obs, last_gs, update_step, rng, fstate, bank = runner_state
+                rng, k_suf = jax.random.split(rng)
+                suffix = make_suffix(last_gs, fstate, bank, k_suf) if uses_suffix(condition) else None
 
                 rng, _rng = jax.random.split(rng)
                 agent_keys = jax.random.split(_rng, n_agents)
@@ -193,14 +218,15 @@ def make_train(config):
                     transition.append(
                         Transition(done[i], env_act[i], value[i], reward[:, i], log_prob[i], agent_obs[i], info_i)
                     )
-                runner_state = (train_state, env_state, obsv, new_gs, update_step, rng, fstate)
-                # last_gs is the state the agents saw at this step.
+                runner_state = (train_state, env_state, obsv, new_gs, update_step, rng, fstate, bank)
+                # last_gs is the state the agents saw at this step (A2: the true state, not the shown one).
                 return runner_state, (transition, last_gs)
 
             runner_state, (traj_batch, gs_traj) = jax.lax.scan(_env_step, runner_state, None, config["NUM_STEPS"])
 
-            train_state, env_state, last_obs, last_gs, update_step, rng, fstate = runner_state
-            last_suffix = make_suffix(last_gs, fstate) if uses_suffix(condition) else None
+            train_state, env_state, last_obs, last_gs, update_step, rng, fstate, bank = runner_state
+            rng, k_suf = jax.random.split(rng)
+            last_suffix = make_suffix(last_gs, fstate, bank, k_suf) if uses_suffix(condition) else None
             last_obs_batch = jnp.transpose(last_obs, (1, 0, 2, 3, 4))
             last_val = jnp.stack(
                 [
@@ -339,15 +365,21 @@ def make_train(config):
             metric["env_step"] = update_step * config["NUM_STEPS"] * config["NUM_ENVS"]
             jax.debug.callback(lambda m: wandb.log(m), metric)
 
-            runner_state = (train_state, env_state, last_obs, last_gs, update_step, rng, fstate)
+            if shuffle:
+                bank = gs_traj  # this rollout's true states: the next rollout's "other episodes"
+            runner_state = (train_state, env_state, last_obs, last_gs, update_step, rng, fstate, bank)
             return runner_state, metric
 
         rng, _rng = jax.random.split(rng)
-        runner_state = (train_state, env_state, obsv, gs0, 0, _rng, fstate)
+        bank0 = jnp.broadcast_to(gs0[None], (config["NUM_STEPS"],) + gs0.shape) if shuffle else jnp.zeros(())
+        runner_state = (train_state, env_state, obsv, gs0, 0, _rng, fstate, bank0)
         runner_state, metric = jax.lax.scan(_update_step, runner_state, None, config["NUM_UPDATES"])
         out = {"runner_state": runner_state, "metrics": metric}
         if forecast:
             out["extra_params"] = {"forecaster": runner_state[6].params}  # saved by the runner
+        if shuffle:
+            b = runner_state[7][::A2_BANK_STRIDE]
+            out["extra_params"] = {"a2_bank": b.reshape((-1, b.shape[-1]))}
         return out
 
     return train
@@ -361,12 +393,22 @@ def load_forecaster(ckpt_dir):
     return load_params(files[0])
 
 
+def load_a2_bank(ckpt_dir):
+    """A2 / A2-t: global states saved from the last training rollout, [M, D]."""
+    import pickle
+    files = glob.glob(os.path.join(ckpt_dir, "*_a2_bank.pkl"))
+    assert len(files) == 1, f"expected one *_a2_bank.pkl in {ckpt_dir}, found {files}"
+    with open(files[0], "rb") as f:
+        return pickle.load(f)
+
+
 def evaluate(params, env, save_path, config):
     """Render one episode of the trained agents to a GIF (same suffix as in training)."""
     condition = config.get("CONDITION", "A0")
     gs_raw, gs_names = global_state_spec(env)
     gs_fn = jax.jit(gs_raw)
     fparams = load_forecaster(os.path.dirname(save_path)) if uses_forecast(condition) else None
+    bank = jnp.asarray(load_a2_bank(os.path.dirname(save_path))) if uses_shuffle(condition) else None
     network = build_networks(condition, env.num_agents, env.action_space().n, config.get("ACTIVATION", "relu"))
     apply_fns = [jax.jit(network[i].apply) for i in range(env.num_agents)]
     step_fn = jax.jit(env.step)
@@ -379,7 +421,11 @@ def evaluate(params, env, save_path, config):
     root_dir.mkdir(parents=True, exist_ok=True)
 
     for _ in range(config["GIF_NUM_FRAMES"]):
-        suffix = agent_suffix(condition, gs_fn(state)[None], gs_names, fparams) if uses_suffix(condition) else None
+        gs = gs_fn(state)
+        if bank is not None:
+            rng, _rng = jax.random.split(rng)
+            gs = bank_sample(gs, bank, _rng)
+        suffix = agent_suffix(condition, gs[None], gs_names, fparams) if uses_suffix(condition) else None
         actions = []
         for i in range(env.num_agents):
             img = jnp.expand_dims(obs[i], axis=0)

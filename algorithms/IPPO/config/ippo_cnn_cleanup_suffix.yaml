@@ -23,3 +23,12 @@ defaults:
   "initial_dirt_fraction_range": null  # [lo, hi]: random start pollution per reset. Set initial_dirt_fraction=null with it.
   "cnn": True
   "jit": True
+  # 599J validation block (defaults = off; values as in the env):
+  "remove_apple_counter": False        # "noinv": hide every agent's apple count (obs channels 15-17)
+  "svo": False                         # SocialJax SVO reward (baseline)
+  "svo_w": 0.5
+  "svo_ideal_angle_degrees": 45
+  "inequity_aversion": False           # inequity aversion reward (baseline)
+  "inequity_aversion_alpha": 5
+  "inequity_aversion_beta": 0.05
+  "inequity_aversion_smoothing": null  # 0.975 = Hughes et al. 2018 smoothed version (use this one)

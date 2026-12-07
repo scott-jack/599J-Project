@@ -32,8 +32,9 @@ from omegaconf import OmegaConf
 
 import socialjax
 from algorithms.utils.io_utils import load_params
-from algorithms.IPPO.ippo_cnn_cleanup_suffix import build_networks, load_forecaster, make_agent_obs
-from suffix.conditions import condition_env_kwargs, uses_forecast, uses_orchestrator, uses_suffix
+from algorithms.IPPO.ippo_cnn_cleanup_suffix import (bank_sample, build_networks, load_a2_bank, load_forecaster,
+                                                     make_agent_obs)
+from suffix.conditions import condition_env_kwargs, uses_forecast, uses_orchestrator, uses_shuffle, uses_suffix
 from suffix.forecast import agent_suffix
 from suffix.global_state import SUFFIX_NAMES, make_cleanup_global_state, river_zone_mask
 from socialjax.environments.cleanup.clean_up import Actions, Items
@@ -60,6 +61,8 @@ def load_run(run_dir, dirt_override=None):
     params = [load_params(f) for f in files]
     if uses_forecast(cond):  # A3oF: the orchestrator's forecaster rides along as an attribute
         env.forecaster_params = load_forecaster(os.path.join(run_dir, "checkpoints", "individual"))
+    if uses_shuffle(cond):  # A2: global states from other (training) episodes
+        env.a2_bank = jnp.asarray(load_a2_bank(os.path.join(run_dir, "checkpoints", "individual")))
     if "RNN_HIDDEN" in cfg:
         env.rnn_config = cfg
         if uses_orchestrator(cond):
@@ -106,8 +109,10 @@ def _recurrent_policy(cond, env, params, suffix_override):
     return init, act, after_step
 
 
-def rollout(cond, env, params, n_envs, suffix_override=None, seed=0):
-    """suffix_override: (index, value) for the suffix; for OLg / OLs (message, None): that message always."""
+def rollout(cond, env, params, n_envs, suffix_override=None, seed=0, obs_hook=None, suffix_hook=None):
+    """suffix_override: (index, value) for the suffix; for OLg / OLs (message, None): that message always.
+    Feedforward runs only: obs_hook(i, obs_i) -> obs_i and suffix_hook(i, suffix) -> suffix edit what agent i
+    sees (probes; i is a Python int). Output adds per-agent eaten_agent / clean_agent [n_envs, T, N]."""
     n = env.num_agents
     recurrent = hasattr(env, "rnn_config")
     if recurrent:
@@ -130,14 +135,20 @@ def rollout(cond, env, params, n_envs, suffix_override=None, seed=0):
                 key, ka = jax.random.split(key)
                 pc, acts, msg = r_act(pc, obs, state, gs, ka)
             else:
-                suf = agent_suffix(cond, gs, SUFFIX_NAMES, getattr(env, "forecaster_params", None)) if uses_suffix(cond) else None
+                gs_shown = gs
+                if hasattr(env, "a2_bank"):
+                    key, kb = jax.random.split(key)
+                    gs_shown = bank_sample(gs, env.a2_bank, kb)
+                suf = agent_suffix(cond, gs_shown, SUFFIX_NAMES, getattr(env, "forecaster_params", None)) if uses_suffix(cond) else None
                 if suffix_override is not None:
                     idx, val = suffix_override
                     suf = suf.at[idx].set(val)
                 acts = []
                 for i in range(n):
                     key, ka = jax.random.split(key)
-                    o = make_agent_obs(cond, obs[i][None], suf[None] if suf is not None else None)
+                    o_img = obs_hook(i, obs[i]) if obs_hook is not None else obs[i]
+                    s_i = suffix_hook(i, suf) if (suffix_hook is not None and suf is not None) else suf
+                    o = make_agent_obs(cond, o_img[None], s_i[None] if s_i is not None else None)
                     pi, _ = nets[i].apply(params[i], o)
                     acts.append(pi.sample(seed=ka).squeeze())
             key, ks = jax.random.split(key)
@@ -158,6 +169,7 @@ def rollout(cond, env, params, n_envs, suffix_override=None, seed=0):
                 zapped_high=jnp.sum(info["zapped_high_rep"]),
                 zapped_river=jnp.sum(zapped * zone[state2.agent_locs[:, 0], state2.agent_locs[:, 1]]),
                 growth=gs[SUFFIX_NAMES.index("growth")], msg=msg,
+                eaten_agent=info["apples_eaten"], clean_agent=info["clean_hits"],
             )
             return (obs2, state2, key, pc), out
 

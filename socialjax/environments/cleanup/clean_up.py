@@ -232,6 +232,8 @@ class Clean_up(MultiAgentEnv):
         role_num_cleaners=2,
         role_shift_len=100,
         orchestrator_recent_steps=50,  # 599J: orchestrator treats cells seen in the last K steps as current.
+        remove_apple_counter=False,  # 599J: hide every agent's apple count (picked-up + inventory channels), as on jack-xp
+        inequity_aversion_smoothing=None,  # 599J: e.g. 0.975 = Hughes et al. 2018 IA on temporally smoothed rewards
         apple_pointer=False,  # 599J: orchestrator sends each agent the egocentric offset to the nearest recently seen apple.
         pointer_gating=False,  # 599J: send it only while the agent's own cleaning EMA >= pointer_tau.
         pointer_tau=0.1,
@@ -373,6 +375,9 @@ class Clean_up(MultiAgentEnv):
         self.role_shift_len = int(role_shift_len)
         assert 1 <= self.role_num_cleaners <= num_agents
         self.orchestrator_recent_steps = int(orchestrator_recent_steps)
+        self.remove_apple_counter = bool(remove_apple_counter)  # 599J
+        self.ia_smoothing = inequity_aversion_smoothing  # 599J
+        assert self.ia_smoothing is None or inequity_aversion, "inequity_aversion_smoothing needs inequity_aversion=True"
         self.apple_pointer = bool(apple_pointer)
         self.pointer_gating = bool(pointer_gating)
         self.pointer_tau = float(pointer_tau)
@@ -412,6 +417,10 @@ class Clean_up(MultiAgentEnv):
                 - dictionary of full state observation.
             '''
             idx = agent - len(Items)
+            if self.remove_apple_counter:  # 599J
+                agent_invs = jnp.zeros_like(agent_invs)
+                agent_pickups = jnp.zeros_like(agent_pickups)
+                inv_to_show = jnp.zeros_like(inv_to_show)
             state_dict = {
                 "observation": obs,
                 "inventory": {
@@ -488,6 +497,9 @@ class Clean_up(MultiAgentEnv):
                     jnp.array([0, 0], dtype=jnp.int8)
                 )[0]
 
+                if self.remove_apple_counter:  # 599J: no apple counts in the observation
+                    inv_to_show = jnp.zeros_like(inv_to_show)
+
                 # check if agent is not the subject & is frozen & therefore
                 # not possible to interact with
                 frozen = jnp.where(
@@ -509,6 +521,9 @@ class Clean_up(MultiAgentEnv):
                     agent_pickups[pick_up_idx],
                     jnp.int8(0)
                 )
+
+                if self.remove_apple_counter:  # 599J
+                    picked_up = jnp.zeros_like(picked_up)
 
                 # build extension
                 extension = jnp.concatenate(
@@ -1439,6 +1454,24 @@ class Clean_up(MultiAgentEnv):
                 rewards_sum = jnp.sum(original_rewards)
                 rewards_sum_all_agents += rewards_sum
                 rewards = rewards_sum_all_agents
+                info = {
+                    "original_rewards": original_rewards.squeeze(),
+                    "shaped_rewards": rewards.squeeze(),
+                }
+            elif self.inequity_aversion and self.ia_smoothing is not None:
+                # 599J: Hughes et al. 2018 inequity aversion. e_i(t) = lambda * e_i(t-1) + r_i(t) (smoothed
+                # reward); u_i = r_i - alpha/(N-1) sum_j max(e_j - e_i, 0) - beta/(N-1) sum_j max(e_i - e_j, 0).
+                # r_i = N per apple, the same unit as the individual reward.
+                original_rewards = jnp.where(apple_matches, 1, jnp.zeros((self.num_agents, 1))) * self.num_agents
+                e = self.ia_smoothing * state.smooth_rewards + original_rewards  # [N, 1]
+                diff = e.T - e  # [i, j] = e_j - e_i
+                off = 1 - jnp.eye(self.num_agents)
+                n_others = self.num_agents - 1
+                disadv = (jnp.maximum(diff, 0) * off).sum(1, keepdims=True)
+                adv = (jnp.maximum(-diff, 0) * off).sum(1, keepdims=True)
+                rewards = original_rewards - (self.inequity_aversion_alpha * disadv
+                                              + self.inequity_aversion_beta * adv) / n_others
+                state = state.replace(smooth_rewards=e)
                 info = {
                     "original_rewards": original_rewards.squeeze(),
                     "shaped_rewards": rewards.squeeze(),

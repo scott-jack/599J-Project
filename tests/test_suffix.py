@@ -76,7 +76,7 @@ def test_conditions():
     np.testing.assert_array_equal(a1[:, TIME_INDEX], np.asarray(gs[:, TIME_INDEX]))
     assert not uses_suffix("A0") and uses_suffix("A1") and uses_suffix("A3")
     with pytest.raises(NotImplementedError):
-        check_condition("A2")
+        check_condition("C1")
 
 
 def test_AZ_all_zero_and_reputation_conditions_use_true_values():

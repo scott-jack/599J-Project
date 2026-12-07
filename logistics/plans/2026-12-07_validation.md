@@ -1,0 +1,50 @@
+# Validation block: implementation of the team's 24-hour compute plan
+
+Source: the team synthesis "Cleanup paper: synthesis and 24-hour compute plan" (Dec 6). This file records how each row was implemented on `reputation-ablations`, the choices made, and what is still open.
+
+## Row 0: were the apple counts visible in Caleb's runs?
+**Yes.** This branch had no way to hide them, so every earlier run (A0–A3, A3o*, A3oT, A3oF, OL*, fewer-agent runs) showed each agent its own apple count.
+- The count sits in observation channels 16–17 at the agent's own cell; channel 15 is "picked up".
+- Caleb's conclusions need rewording before the joint story: "incentive, not information" was tested with the private clock visible.
+
+## What was added
+- **`remove_apple_counter` env flag ("noinv").** Same semantics as `jack-xp`: zeroes the picked-up and apple-count channels (15–17) for every agent. A test checks that dynamics, rewards and all other channels are unchanged.
+- **A3-t:** A3 without time (pollution, apples, agents at the river).
+- **A2 / A2-t:** the shuffled control from the research plan and HANDOFF: "real values from a random step of a *different* episode".
+  - The trainer keeps the previous rollout's true global states. For each env and step it takes the state of a random step of another env; time stays real in A2.
+  - A2-t is the same without time.
+  - A sample of that buffer is saved with the checkpoints (`*_a2_bank.pkl`), so evaluation uses states from other episodes too.
+- **Inequity aversion (Hughes et al. 2018):** `inequity_aversion_smoothing=0.975`.
+  - Formula: u_i = r_i − α/(N−1) Σ_j max(e_j − e_i, 0) − β/(N−1) Σ_j max(e_i − e_j, 0), with e_i the smoothed reward (λ = 0.975), α = 5, β = 0.05.
+  - SocialJax already had an IA option, but it applies no smoothing and gives every agent −(α+β)(N−1) ≈ −30 on any step when nobody eats. So it is not used here.
+- **SVO 45° and common reward:** SocialJax's own options (`svo=True`, w 0.5; `reward=common`), unchanged.
+- **`scripts/eval_runs.py`:**
+  - Per seed, from 256 evaluation episodes: apples per agent, the lowest agent's apples, Gini, river held, clean hits, number of cleaners.
+  - Per condition: IQM with a 95% bootstrap CI over seeds.
+  - `--compare A B`: exact two-sided rank-sum test (6 vs 6 with complete separation gives p = 0.0022).
+- **`scripts/probe_runs.py` (row 2):**
+  - Forced deviations: the cleaner runs the eater's network, or the eater runs the cleaner's.
+  - Masking: the cleaner's suffix shows a clean river, or dirt is hidden from its view.
+  - Trigger sweeps: suffix pollution, and own apple count when visible.
+- **`scripts/queue_validation.sh`:** smoke runs, then 47 runs in the plan's order, then evaluation and probes. `LANE=0/1` splits the runs across two GPUs.
+
+## Runs (default: N=7, start 0.42, 7×7 view, γ 0.99, 1e8 steps)
+| Plan row | Runs | Seeds | Note |
+| --- | --- | --- | --- |
+| 1 | A2-t-noinv | 6 | Compare with A3-t-noinv |
+| 1b (added) | A3-t-noinv, this code | 3 | Same-code reference for row 1, and probe targets. Andrew's code and checkpoints are not in the repo |
+| 3 | A0-noinv, 3e8 steps | 2 | Does A0 learn to clean given more time? |
+| 4 | A0 + common / SVO 45° / IA, counter visible | 3 each | Shaped baselines, stock observation |
+| 5 | The same, noinv | 3 each | |
+| 6 | A3-t-noinv + IA | 3 | |
+| 7 | A3-t-noinv and A0-noinv, map start (0.47) | 3 each | |
+| 8 | The same pair in Caleb's setting (U[0.2,0.6] start, 5×5, γ 0.999, 3e8) | 3 each | |
+| 9 | A3-t-noinv, N=2 | 3 | |
+
+**Cost.** About 32 GPU-hours if a 1e8 N=7 run takes 35 min (the pilot's speed), roughly $22 at $0.69/h. That is about 16 h on two pods. The team plan assumed about 25 min per run (22 GPU-h); the smoke stage measures the real speed.
+
+## Open items
+- **River held definition.** `eval_runs.py` counts a seed as holding the river if pollution is below 0.4 for at least 50% of steps 500–999 in evaluation. Andrew's notes use the last 10 training updates. Align before comparing counts (`--held-from`, `--held-share`).
+- **Andrew's checkpoints.** To probe his A3-t-noinv runs, his code must load with `diag_rollout.load_run`: the same network, and a suffix of 3 values (time dropped) or 4 (time zeroed). Otherwise row 2 runs on the row-1b checkpoints.
+- **IA parameters.** α = 5, β = 0.05, λ = 0.975 are Hughes et al. defaults; confirm with the team.
+- **Units.** All evaluation numbers are apples per agent per episode, as the team proposed.

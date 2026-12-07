@@ -32,7 +32,12 @@ plus the env options (extra observation planes) each condition switches on.
      Agents see only the orchestrator's message (one of ORCH_CODES, one-hot), zero during the watch phase. --
   OLg    message learned to predict the group's reward over the next ORCH_HORIZON steps.
   OLs    message learned to predict each agent's surprise G_i - V_i (its return beyond its own estimate).
-  A2, C1-C3: not implemented yet.
+  -- validation block (logistics/plans/2026-12-07_validation.md); run with ENV_KWARGS.remove_apple_counter=true for "noinv" --
+  A3-t   A3 without time: pollution, apples, agents_at_river (3 values). No clock in the suffix.
+  A2     shuffled control: the first 3 values come from a random step of a different episode (the trainer
+         keeps a buffer of the previous rollout's global states and samples from another env); time is real.
+  A2-t   like A2 without time (3 values): realistic suffix statistics, no information, no clock.
+  C1-C3: not implemented yet.
 
 Randomized start pollution is an env setting, not a condition:
 ENV_KWARGS.initial_dirt_fraction_range=[lo,hi].
@@ -54,6 +59,11 @@ def observed_names(names=SUFFIX_NAMES):
     return tuple(n for n in _OBSERVED_ORDER if n in names)
 
 
+def uses_shuffle(condition):
+    """A2 / A2-t: the trainer replaces the global state with one from another episode before apply_condition."""
+    return condition in ("A2", "A2-t")
+
+
 def uses_forecast(condition):
     return condition == "A3oF"
 
@@ -69,7 +79,7 @@ def is_observed(condition):
     return condition.startswith("A3o")
 
 IMPLEMENTED = ("A0", "A1", "AZ", "A3", "A3I", "A3R", "A3Rs", "A3T", "A3V", "A3Vs", "A3C", "A3CV",
-               "A3o", "A3oP", "A3oPg", "A3oPgs", "A3oC", "A3oT", "A3oG", "A3oF", "OLg", "OLs")
+               "A3o", "A3oP", "A3oPg", "A3oPgs", "A3oC", "A3oT", "A3oG", "A3oF", "OLg", "OLs", "A3-t", "A2", "A2-t")
 HARVEST_CONDITIONS = ("A0", "A3o", "A3oF", "OLg", "OLs")
 
 # Env kwargs (socialjax clean_up options) per condition. Missing = all off.
@@ -124,8 +134,10 @@ def apply_condition(condition, gs, names=SUFFIX_NAMES):
         return gs[..., jnp.asarray([ix[n] for n in obs])]
     assert names == SUFFIX_NAMES, f"condition {condition} is Cleanup-only"
     base = gs[..., :BASE_DIM]
-    if condition in ("A3", "A3I", "A3R", "A3Rs", "A3V", "A3Vs", "A3C", "A3CV"):
+    if condition in ("A3", "A3I", "A3R", "A3Rs", "A3V", "A3Vs", "A3C", "A3CV", "A2"):
         return base
+    if condition in ("A3-t", "A2-t"):
+        return base[..., :TIME_INDEX]
     if condition == "AZ":
         return jnp.zeros_like(base)
     if condition == "A1":
