@@ -6,7 +6,8 @@
 #
 # Usage on a pod (inside tmux):
 #   bash scripts/queue_validation.sh                 # smoke, then every job in priority order, then evaluation
-#   LANE=0 bash scripts/queue_validation.sh          # two GPUs/pods: lane 0 runs even jobs, LANE=1 odd jobs
+#   LANE=0 bash scripts/queue_validation.sh          # split across pods: LANE=k runs every run i with i % NLANES == k
+#   NLANES=3 LANE=2 bash scripts/queue_validation.sh # (NLANES defaults to 2; the smoke stage runs on lane 0 only)
 #   ONLY="0 1 2" MAX_HOURS=12 SKIP_SMOKE=1 SKIP_EVAL=1 DRY_RUN=1 WAIT_FOR=<log>
 cd "${REPO:-/workspace/599J-Project}" || exit 1
 PY=${PY:-/workspace/venv/bin/python}
@@ -93,7 +94,7 @@ fi
 if [ -n "$ONLY" ]; then ORDER=($ONLY); else ORDER=("${!RUNS[@]}"); fi
 echo "runs: ${#RUNS[@]} (lane ${LANE:-all})"
 for i in "${ORDER[@]}"; do
-  if [ -n "$LANE" ] && [ $(( i % 2 )) != "$LANE" ]; then continue; fi
+  if [ -n "$LANE" ] && [ $(( i % ${NLANES:-2} )) != "$LANE" ]; then continue; fi
   IFS='|' read -r row cond seed reward tag est ov <<< "${RUNS[$i]}"
   if [ -n "$MAX_HOURS" ]; then
     end_min=$(( ( $(date +%s) - T0 ) / 60 + est ))
@@ -112,7 +113,7 @@ if [ -z "$SKIP_EVAL" ] && [ -z "$DRY_RUN" ]; then
   echo "EVAL start $(date -u +%H:%MZ)"
   LIST="$OUT/eval/runs_lane${LANE:-all}.txt"; : > "$LIST"
   for i in "${ORDER[@]}"; do  # exactly this queue's runs (older runs on the pod are left out)
-    if [ -n "$LANE" ] && [ $(( i % 2 )) != "$LANE" ]; then continue; fi
+    if [ -n "$LANE" ] && [ $(( i % ${NLANES:-2} )) != "$LANE" ]; then continue; fi
     IFS='|' read -r row cond seed reward tag est ov <<< "${RUNS[$i]}"
     ls -dt "$OUT"/runs/*cleanup_suffix_${cond}_s${seed}_${tag}_* 2>/dev/null | head -1 >> "$LIST"
   done
