@@ -45,6 +45,7 @@ JOBS=(
   "8|A3-t|0 1 2|individual|noinv_v5_rand_g999_3e8|70|$V $NI $CAL"
   "8|A0|0 1 2|individual|noinv_v5_rand_g999_3e8|70|$V $NI $CAL"
   "9|A3-t|0 1 2|individual|noinv_n2_v7_r4050_1e8|12|$V $NI ENV_KWARGS.num_agents=2"
+  "9|A0|0 1 2|individual|noinv_n2_v7_r4050_1e8|12|$V $NI ENV_KWARGS.num_agents=2"
 )
 
 # Expand to one run per seed, keeping the priority order.
