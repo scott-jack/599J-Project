@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Queue for the validation block (logistics/plans/2026-12-07_validation.md, from the team's 24-hour plan).
-# Default setting (as in the N=7 notes): 7 agents, start pollution 0.42, 7x7 view, stock IPPO (gamma 0.99),
-# 1e8 steps, one network per agent. "noinv" = every agent's apple count hidden (remove_apple_counter).
+# Default setting: 7 agents, start pollution drawn uniformly from 0.40-0.50 at every episode reset (67-84 dirty
+# cells: always just above the 0.4 apple threshold), 7x7 view, stock IPPO (gamma 0.99), 1e8 steps, one network
+# per agent. The headline pair (A3-t-noinv vs A0-noinv) is rerun in this setting first, since the earlier
+# N=7 runs used a fixed 0.42 start. "noinv" = every agent's apple count hidden (remove_apple_counter).
 # Shaped-reward baselines (common, SVO 45 deg, Hughes inequity aversion) are comparison methods only.
 #
 # Usage on a pod (inside tmux):
@@ -19,29 +21,30 @@ if [ -n "$WAIT_FOR" ]; then
 fi
 T0=$(date +%s)
 
-V="GAMMA=0.99 TOTAL_TIMESTEPS=1e8 GIF_NUM_FRAMES=0 ENV_KWARGS.num_agents=7 ENV_KWARGS.obs_size=7 ENV_KWARGS.initial_dirt_fraction=0.42"
+V="GAMMA=0.99 TOTAL_TIMESTEPS=1e8 GIF_NUM_FRAMES=0 ENV_KWARGS.num_agents=7 ENV_KWARGS.obs_size=7 ENV_KWARGS.initial_dirt_fraction=null ENV_KWARGS.initial_dirt_fraction_range=[0.4,0.5]"
 NI="ENV_KWARGS.remove_apple_counter=true"
 SVO="ENV_KWARGS.svo=true ENV_KWARGS.svo_ideal_angle_degrees=45 ENV_KWARGS.svo_w=0.5"
 IA="ENV_KWARGS.inequity_aversion=true ENV_KWARGS.inequity_aversion_smoothing=0.975"
-MAP="ENV_KWARGS.initial_dirt_fraction=null"   # upstream map start (0.47)
 CAL="GAMMA=0.999 TOTAL_TIMESTEPS=3e8 ENV_KWARGS.obs_size=5 ENV_KWARGS.initial_dirt_fraction=null ENV_KWARGS.initial_dirt_fraction_range=[0.2,0.6]"
 
 # "plan_row|condition|seeds|reward|tag|est_min_per_run|overrides"   (priority order; later overrides win)
+# Row 0 is the headline pair in the new start setting; row 7 (fixed 0.47 map start) is dropped: 0.47 is inside
+# the new range. Row 8 keeps Caleb's earlier setting (U[0.2, 0.6]) on purpose.
 JOBS=(
-  "1|A2-t|0 1 2 3 4 5|individual|noinv_v7_s042_1e8|35|$V $NI"
-  "3|A0|0 1|individual|noinv_v7_s042_3e8|105|$V $NI TOTAL_TIMESTEPS=3e8"
-  "4|A0|0 1 2|common|v7_s042_1e8|35|$V"
-  "4|A0|0 1 2|individual|svo_v7_s042_1e8|35|$V $SVO"
-  "4|A0|0 1 2|individual|ia_v7_s042_1e8|35|$V $IA"
-  "5|A0|0 1 2|common|noinv_v7_s042_1e8|35|$V $NI"
-  "5|A0|0 1 2|individual|svo_noinv_v7_s042_1e8|35|$V $NI $SVO"
-  "5|A0|0 1 2|individual|ia_noinv_v7_s042_1e8|35|$V $NI $IA"
-  "6|A3-t|0 1 2|individual|ia_noinv_v7_s042_1e8|35|$V $NI $IA"
-  "7|A3-t|0 1 2|individual|noinv_v7_map_1e8|35|$V $NI $MAP"
-  "7|A0|0 1 2|individual|noinv_v7_map_1e8|35|$V $NI $MAP"
+  "0|A3-t|0 1 2 3 4 5|individual|noinv_v7_r4050_1e8|35|$V $NI"
+  "0|A0|0 1 2 3 4 5|individual|noinv_v7_r4050_1e8|35|$V $NI"
+  "1|A2-t|0 1 2 3 4 5|individual|noinv_v7_r4050_1e8|35|$V $NI"
+  "3|A0|0 1|individual|noinv_v7_r4050_3e8|105|$V $NI TOTAL_TIMESTEPS=3e8"
+  "4|A0|0 1 2|common|v7_r4050_1e8|35|$V"
+  "4|A0|0 1 2|individual|svo_v7_r4050_1e8|35|$V $SVO"
+  "4|A0|0 1 2|individual|ia_v7_r4050_1e8|35|$V $IA"
+  "5|A0|0 1 2|common|noinv_v7_r4050_1e8|35|$V $NI"
+  "5|A0|0 1 2|individual|svo_noinv_v7_r4050_1e8|35|$V $NI $SVO"
+  "5|A0|0 1 2|individual|ia_noinv_v7_r4050_1e8|35|$V $NI $IA"
+  "6|A3-t|0 1 2|individual|ia_noinv_v7_r4050_1e8|35|$V $NI $IA"
   "8|A3-t|0 1 2|individual|noinv_v5_rand_g999_3e8|70|$V $NI $CAL"
   "8|A0|0 1 2|individual|noinv_v5_rand_g999_3e8|70|$V $NI $CAL"
-  "9|A3-t|0 1 2|individual|noinv_n2_v7_s042_1e8|12|$V $NI ENV_KWARGS.num_agents=2"
+  "9|A3-t|0 1 2|individual|noinv_n2_v7_r4050_1e8|12|$V $NI ENV_KWARGS.num_agents=2"
 )
 
 # Expand to one run per seed, keeping the priority order.

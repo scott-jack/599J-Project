@@ -26,21 +26,24 @@ Source: the team synthesis "Cleanup paper: synthesis and 24-hour compute plan" (
   - Forced deviations: the cleaner runs the eater's network, or the eater runs the cleaner's.
   - Masking: the cleaner's suffix shows a clean river, or dirt is hidden from its view.
   - Trigger sweeps: suffix pollution, and own apple count when visible.
-- **`scripts/queue_validation.sh`:** smoke runs, then 44 runs in the plan's order, then evaluation. Row 2 (probes) runs separately on the N=7 A3-t-noinv checkpoints. `LANE=0/1` splits the runs across two GPUs.
+- **`scripts/queue_validation.sh`:** smoke runs, then 50 runs in priority order, then evaluation. Row 2 (probes) runs separately on the N=7 A3-t-noinv checkpoints. `LANE=0/1` splits the runs across two GPUs.
 
-## Runs (default: N=7, start 0.42, 7×7 view, γ 0.99, 1e8 steps)
+## Runs (default: N=7, start pollution uniform 0.40–0.50 per episode reset, 7×7 view, γ 0.99, 1e8 steps)
+The team chose a random start instead of the fixed 0.42 (Dec 7), so every run starts in the dead-start regime (67–84 dirty cells, always above the threshold) without the same start every episode. The headline pair is rerun in this setting first, so row 1's control has a same-setting reference.
+
 | Plan row | Runs | Seeds | Note |
 | --- | --- | --- | --- |
-| 1 | A2-t-noinv | 6 | Compare with A3-t-noinv |
+| 0 (new) | A3-t-noinv and A0-noinv | 6 each | The headline comparison in the new start setting |
+| 1 | A2-t-noinv | 6 | Compare with row 0's A3-t-noinv |
 | 3 | A0-noinv, 3e8 steps | 2 | Does A0 learn to clean given more time? |
 | 4 | A0 + common / SVO 45° / IA, counter visible | 3 each | Shaped baselines, stock observation |
 | 5 | The same, noinv | 3 each | |
 | 6 | A3-t-noinv + IA | 3 | |
-| 7 | A3-t-noinv and A0-noinv, map start (0.47) | 3 each | |
-| 8 | The same pair in Caleb's setting (U[0.2,0.6] start, 5×5, γ 0.999, 3e8) | 3 each | |
+| 7 | dropped | | The fixed 0.47 map start lies inside the new range |
+| 8 | A3-t-noinv and A0-noinv in Caleb's setting (U[0.2,0.6] start, 5×5, γ 0.999, 3e8) | 3 each | Kept at 0.2–0.6 on purpose: it reproduces the earlier setting |
 | 9 | A3-t-noinv, N=2 | 3 | |
 
-**Cost.** About 30 GPU-hours if a 1e8 N=7 run takes 35 min (the pilot's speed), roughly $21 at $0.69/h. That is about 10 h each on three pods. The team plan assumed about 25 min per run (22 GPU-h); the smoke stage measures the real speed.
+**Cost.** 50 runs, about 34 GPU-hours at the pilot's speed (35 min per 1e8 N=7 run), roughly $23. On three pods: about 12, 12 and 10 hours. The smoke stage measures the real speed.
 
 ## Open items
 - **River held** follows the earlier write-ups: the mean of `pollution_bin_9` (the last tenth of the episode) over the last 10 training updates, held if at most 0.5. No exact cutoff is written down there; their held seeds sit at 0.41–0.46 and unheld ones at 0.77–0.87, so any cutoff from 0.47 to 0.76 gives the same calls (`--held-max`, `--held-updates`).
