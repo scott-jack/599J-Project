@@ -32,6 +32,8 @@ LOW="ENV_KWARGS.initial_dirt_fraction=null ENV_KWARGS.initial_dirt_fraction_rang
 CAL="GAMMA=0.999 TOTAL_TIMESTEPS=3e8 ENV_KWARGS.obs_size=5 ENV_KWARGS.initial_dirt_fraction=null ENV_KWARGS.initial_dirt_fraction_range=[0.2,0.6]"
 
 # "plan_row|condition|seeds|reward|tag|est_min_per_run|overrides"   (priority order; later overrides win)
+# Tags must differ between runs with the same condition and seed: the evaluation finds run dirs by tag.
+# (Before 2026-12-08 the common-reward rows had no "common_" prefix, so row 5 shared row 0's tag.)
 # Row 3 (no-information baseline at 3e8) is dropped: past papers already report it. Row 0 is the headline
 # pair in the new start setting; row 7 (fixed 0.47 map start) is dropped: 0.47 is inside
 # the new range. Row 8 keeps Caleb's earlier setting (U[0.2, 0.6]) on purpose.
@@ -39,10 +41,10 @@ JOBS=(
   "0|A3-t|0 1 2 3 4 5|individual|noinv_v7_r4050_1e8|35|$V $NI"
   "0|A0|0 1 2 3 4 5|individual|noinv_v7_r4050_1e8|35|$V $NI"
   "1|A2-t|0 1 2 3 4 5|individual|noinv_v7_r4050_1e8|35|$V $NI"
-  "4|A0|0 1 2|common|v7_r4050_1e8|35|$V"
+  "4|A0|0 1 2|common|common_v7_r4050_1e8|35|$V"
   "4|A0|0 1 2|individual|svo_v7_r4050_1e8|35|$V $SVO"
   "4|A0|0 1 2|individual|ia_v7_r4050_1e8|35|$V $IA"
-  "5|A0|0 1 2|common|noinv_v7_r4050_1e8|35|$V $NI"
+  "5|A0|0 1 2|common|common_noinv_v7_r4050_1e8|35|$V $NI"
   "5|A0|0 1 2|individual|svo_noinv_v7_r4050_1e8|35|$V $NI $SVO"
   "5|A0|0 1 2|individual|ia_noinv_v7_r4050_1e8|35|$V $NI $IA"
   "6|A3-t|0 1 2|individual|ia_noinv_v7_r4050_1e8|35|$V $NI $IA"
