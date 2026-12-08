@@ -91,7 +91,8 @@ def test_reputation_ema_and_planes():
     # Plane values: agent 0 sees its own clean reputation on its own cell.
     rep_plane = np.asarray(obs[0, ..., N_STOCK + N])
     self_cell = np.asarray(obs[0, ..., len(Items) - 1]) == 1
-    assert rep_plane[self_cell].item() == pytest.approx(float(rep[0, 0]))
+    # rel 1e-3: on GPUs the plane comes from a TF32 einsum (0.03 -> 0.029999).
+    assert rep_plane[self_cell].item() == pytest.approx(float(rep[0, 0]), rel=1e-3)
 
 
 def test_reputation_resets_each_episode():

@@ -34,7 +34,8 @@ import socialjax
 from algorithms.utils.io_utils import load_params
 from algorithms.IPPO.ippo_cnn_cleanup_suffix import (bank_sample, build_networks, load_a2_bank, load_forecaster,
                                                      make_agent_obs)
-from suffix.conditions import condition_env_kwargs, uses_forecast, uses_orchestrator, uses_shuffle, uses_suffix
+from suffix.conditions import (condition_env_kwargs, has_env_kwargs, uses_forecast, uses_orchestrator,
+                               uses_shuffle, uses_suffix)
 from suffix.forecast import agent_suffix
 from suffix.global_state import SUFFIX_NAMES, make_cleanup_global_state, river_zone_mask
 from socialjax.environments.cleanup.clean_up import Actions, Items
@@ -49,7 +50,7 @@ def load_run(run_dir, dirt_override=None):
     cfg = OmegaConf.to_container(OmegaConf.load(os.path.join(run_dir, "hydra", ".hydra", "config.yaml")))
     cond = cfg.get("CONDITION", "A0")
     kw = dict(cfg["ENV_KWARGS"])
-    kw.update(condition_env_kwargs(cond) if uses_suffix(cond) else {})
+    kw.update(condition_env_kwargs(cond) if uses_suffix(cond) or has_env_kwargs(cond) else {})
     if dirt_override is not None:
         kw["initial_dirt_fraction"], kw["initial_dirt_fraction_range"] = dirt_override, None
     kw = {k: v for k, v in kw.items() if v is not None or k == "initial_dirt_fraction"}

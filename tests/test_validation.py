@@ -11,7 +11,7 @@ import pytest
 import socialjax
 from socialjax.environments.cleanup.clean_up import Actions
 from algorithms.IPPO.ippo_cnn_cleanup_suffix import bank_sample, shuffled_gs
-from suffix.conditions import apply_condition, uses_shuffle
+from suffix.conditions import apply_condition, condition_env_kwargs, uses_shuffle, uses_suffix
 from suffix.global_state import SUFFIX_DIM, TIME_INDEX
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
@@ -103,3 +103,26 @@ def test_probe_channel_layout():
     assert set(np.nonzero(changed)[0]) == {CH_POT_DIRT, CH_DIRT}
     assert np.asarray(dirty)[..., CH_DIRT].sum() > 0 and np.asarray(clean)[..., CH_DIRT].sum() == 0
     assert np.asarray(clean)[..., CH_SELF].sum() == N  # each agent sees itself once
+
+
+def test_reputation_conditions():
+    gs = jnp.arange(SUFFIX_DIM, dtype=jnp.float32)[None] + 1
+    for c in ("A3-tR", "A3-tRs"):
+        np.testing.assert_array_equal(np.asarray(apply_condition(c, gs)), [[1, 2, 3]])
+    assert not uses_suffix("A0R") and not uses_suffix("A0Rs") and uses_suffix("A3-tR")
+    for c in ("A0R", "A3-tR"):
+        kw = condition_env_kwargs(c)
+        assert kw["identity_channels"] and kw["reputation_channels"] and not kw["reputation_shuffle"]
+    for c in ("A0Rs", "A3-tRs"):
+        assert condition_env_kwargs(c)["reputation_shuffle"]
+    assert not any(condition_env_kwargs("A0").values())
+
+
+def test_reputation_planes_with_hidden_counter():
+    """A0R obs: 19 stock channels + N identity + 2 reputation planes; the counter channels stay hidden."""
+    env = cleanup(remove_apple_counter=True, **condition_env_kwargs("A0R"))
+    obs, _ = env.reset(jax.random.PRNGKey(0))
+    obs = np.asarray(obs)
+    assert obs.shape[-1] == 19 + N + 2
+    assert np.all(obs[..., 15:18] == 0)
+    assert env.observation_space()[1] == obs.shape[1:]

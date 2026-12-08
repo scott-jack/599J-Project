@@ -37,6 +37,12 @@ plus the env options (extra observation planes) each condition switches on.
   A2     shuffled control: the first 3 values come from a random step of a different episode (the trainer
          keeps a buffer of the previous rollout's global states and samples from another env); time is real.
   A2-t   like A2 without time (3 values): realistic suffix statistics, no information, no clock.
+  -- reputation block (logistics/plans/2026-12-08_reputation.md). Identity planes + 2 reputation planes
+     (each visible agent's recent clean / eat EMA on its own cell, self included); rewards unchanged. --
+  A0R    reputation only: no suffix, stock network input + identity + reputation planes.
+  A0Rs   like A0R, but reputations shown on a randomly permuted body (new permutation each episode).
+  A3-tR  A3-t (pollution, apples, agents at river) + identity + reputation planes.
+  A3-tRs like A3-tR with shuffled reputations.
   C1-C3: not implemented yet.
 
 Randomized start pollution is an env setting, not a condition:
@@ -79,7 +85,8 @@ def is_observed(condition):
     return condition.startswith("A3o")
 
 IMPLEMENTED = ("A0", "A1", "AZ", "A3", "A3I", "A3R", "A3Rs", "A3T", "A3V", "A3Vs", "A3C", "A3CV",
-               "A3o", "A3oP", "A3oPg", "A3oPgs", "A3oC", "A3oT", "A3oG", "A3oF", "OLg", "OLs", "A3-t", "A2", "A2-t")
+               "A3o", "A3oP", "A3oPg", "A3oPgs", "A3oC", "A3oT", "A3oG", "A3oF", "OLg", "OLs", "A3-t", "A2", "A2-t",
+               "A0R", "A0Rs", "A3-tR", "A3-tRs")
 HARVEST_CONDITIONS = ("A0", "A3o", "A3oF", "OLg", "OLs")
 
 # Env kwargs (socialjax clean_up options) per condition. Missing = all off.
@@ -95,7 +102,12 @@ _ENV_KWARGS = {
     "A3oPg": {"apple_pointer": True, "pointer_gating": True},
     "A3oPgs": {"apple_pointer": True, "pointer_gating": True, "pointer_shuffle": True},
     "A3oC": {"role_recommendation": True},
+    "A0R": {"identity_channels": True, "reputation_channels": True},
+    "A0Rs": {"identity_channels": True, "reputation_channels": True, "reputation_shuffle": True},
+    "A3-tR": {"identity_channels": True, "reputation_channels": True},
+    "A3-tRs": {"identity_channels": True, "reputation_channels": True, "reputation_shuffle": True},
 }
+NO_SUFFIX = ("A0", "A0R", "A0Rs")  # stock network input (no suffix vector)
 _ENV_KEYS = ("identity_channels", "reputation_channels", "reputation_shuffle",
              "view_gating", "view_gating_shuffle", "role_recommendation",
              "apple_pointer", "pointer_gating", "pointer_shuffle")
@@ -107,7 +119,12 @@ def check_condition(condition):
 
 
 def uses_suffix(condition):
-    return condition != "A0"
+    return condition not in NO_SUFFIX
+
+
+def has_env_kwargs(condition):
+    """True when the condition switches on extra env options (obs planes etc.)."""
+    return condition in _ENV_KWARGS
 
 
 def condition_env_kwargs(condition):
@@ -136,7 +153,7 @@ def apply_condition(condition, gs, names=SUFFIX_NAMES):
     base = gs[..., :BASE_DIM]
     if condition in ("A3", "A3I", "A3R", "A3Rs", "A3V", "A3Vs", "A3C", "A3CV", "A2"):
         return base
-    if condition in ("A3-t", "A2-t"):
+    if condition in ("A3-t", "A2-t", "A3-tR", "A3-tRs"):
         return base[..., :TIME_INDEX]
     if condition == "AZ":
         return jnp.zeros_like(base)
