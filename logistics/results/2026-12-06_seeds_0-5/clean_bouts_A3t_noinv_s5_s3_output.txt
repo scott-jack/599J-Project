@@ -1,0 +1,18 @@
+/Users/zitongchen/Desktop/uw-stuff/year-4/26au/CSE599J/project/599J-Project/.venv/lib/python3.10/site-packages/jax/_src/ops/scatter.py:108: FutureWarning: scatter inputs have incompatible types: cannot safely cast value from dtype=int32 to dtype=int16 with jax_numpy_dtype_promotion='standard'. In future JAX releases this will result in an error.
+  warnings.warn(
+
+== 20261206T140510Z_cleanup_suffix_A3-t-noinv_s5_start042_1e8_593e833db117  (condition A3-t-noinv, 64 episodes, gap 30, respawn window 50)
+  effective clean shots per episode, by agent: a0:0.2 a1:141.1 a2:0.0 a3:0.0 a4:0.0 a5:0.0 a6:99.0
+  apples per episode, by agent:                a0:1126 a1:577 a2:1141 a3:1194 a4:1173 a5:1195 a6:818
+  respawns per episode, by agent:              a0:9.5 a1:4.9 a2:8.9 a3:11.2 a4:8.7 a5:12.5 a6:5.4
+  main cleaner: agent 1. Its bouts per episode: mean 8.86; episodes with >= 2 bouts: 100%, >= 3: 100%
+  episodes where ANY agent has >= 2 bouts: 100%
+  later bouts (2nd, 3rd, ...; all agents): 15.94 per episode; 38% start within 50 steps after that agent respawned; start step median 528 (25-75%: 301-764)
+
+== 20261206T092933Z_cleanup_suffix_A3-t-noinv_s3_start042_1e8_593e833db117  (condition A3-t-noinv, 64 episodes, gap 30, respawn window 50)
+  effective clean shots per episode, by agent: a0:0.0 a1:0.2 a2:0.0 a3:0.2 a4:226.0 a5:3.0 a6:0.2
+  apples per episode, by agent:                a0:1128 a1:1097 a2:1111 a3:1128 a4:386 a5:1118 a6:1147
+  respawns per episode, by agent:              a0:11.0 a1:11.0 a2:10.4 a3:9.4 a4:9.2 a5:9.3 a6:7.1
+  main cleaner: agent 4. Its bouts per episode: mean 7.38; episodes with >= 2 bouts: 100%, >= 3: 100%
+  episodes where ANY agent has >= 2 bouts: 100%
+  later bouts (2nd, 3rd, ...; all agents): 6.73 per episode; 97% start within 50 steps after that agent respawned; start step median 529 (25-75%: 292-782)

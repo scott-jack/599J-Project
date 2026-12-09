@@ -53,7 +53,7 @@ The smoke budget with 7 agents is slow on CPU (about 35 minutes on an M-series M
 
 Run directory names include time and host, so teammates can write to the same Drive folder in parallel without clashes.
 
-## Project runs: Cleanup with the suffix (conditions A0, A1, A3)
+## Project runs: Cleanup with the suffix (conditions in `suffix/conditions.py`)
 
 All project conditions run through one entry point, so they share one code path:
 `--env cleanup_suffix` (`algorithms/IPPO/ippo_cnn_cleanup_suffix.py`, config `ippo_cnn_cleanup_suffix.yaml`).
@@ -64,12 +64,18 @@ python scripts/launch.py --env cleanup_suffix --condition A3 --seed 0 --no-gif -
 
 - Defaults in the config: N=7 agents, separate networks per agent, individual reward, 7×7 view,
   start pollution 0.3 (`initial_dirt_fraction`), stock 1e8 timesteps.
-- `--condition`: A0 = stock network, no suffix. A1 = suffix zeros except time. A3 = true global state.
+- `--condition` (full descriptions in the `suffix/conditions.py` docstring):
+  - A0 = stock network, no suffix. A1 = suffix zeros except time. A3 = true global state.
+  - A3-t = A3 with time fixed at 0. A5a = A3-t plus a per-episode "designated cleaner" bit.
+  - `-noinv` variants (A3-t-noinv, A3-noinv, A0-noinv) zero the apple-count observation channels 15-17.
+    A3-t-hunger = A3-t-noinv plus recent-apples / recent-cleaning suffix inputs.
   The suffix is `[pollution, apples, agents_at_river, time]`, defined in `suffix/global_state.py`.
+- Rewards: 7 per apple (1 x num_agents, upstream env code). `collective_return` x 1000 = reward per episode.
 - `--no-gif` skips the end-of-run GIF. With 7 agents it takes about 8 minutes. Render GIFs later from checkpoints.
 - Extra metrics in `metrics.jsonl` (every condition): `collective_return`, `clean_actions_per_agent`, `value_ev`,
   `gs_<name>` (global state, mean over the rollout), `pollution_bin_0..9` and `apples_bin_0..9`
-  (mean per tenth of the episode), `frac_steps_polluted`, `return_agent_<k>`. Per-agent metrics are means over agents.
+  (mean per tenth of the episode), `frac_steps_polluted`, `return_agent_<k>`, `effective_clean_shots_per_agent`
+  (clean beam fired with dirt in it), `clean_shots_bin_0..9`. Per-agent metrics are means over agents.
 - Unit tests: `python -m pytest tests/test_suffix.py` (needs `pytest`, not in requirements).
 
 ## Plotting without W&B

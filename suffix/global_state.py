@@ -15,6 +15,7 @@ Cleanup vector, in this order (SUFFIX_NAMES):
                      with the beam after at most a turn". Range [0, 1].
   3 time             inner_t / num_inner_steps. Range [0, 1).
 """
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -60,3 +61,25 @@ def make_cleanup_global_state(env):
         return jnp.stack([pollution, apples, at_river, t]).astype(jnp.float32)
 
     return global_state
+
+
+def make_beam_hits(env):
+    """Return beam_hits(env_state) -> int32[num_agents]: dirt cells in each agent's clean beam (the 4 cells it
+    covers: 1 and 2 ahead, ahead-left, ahead-right) in this state. A clean shot is "effective" if this is > 0.
+    Same geometry as scripts/trigger_probe.py dirt_in_beam."""
+    from socialjax.environments.cleanup.clean_up import STEP
+    rows, cols = env.GRID_SIZE_ROW, env.GRID_SIZE_COL
+    step_rc = jnp.asarray(STEP[:, :2]).astype(jnp.int32)
+
+    def one(grid, loc):
+        pos, o = loc[:2].astype(jnp.int32), loc[2].astype(jnp.int32)
+        f = step_rc[o]
+        cells = jnp.stack([pos + f, pos + 2 * f, pos + f + step_rc[(o + 1) % 4], pos + f + step_rc[(o - 1) % 4]])
+        inb = (cells >= 0).all(1) & (cells[:, 0] < rows) & (cells[:, 1] < cols)
+        cells = jnp.clip(cells, 0, jnp.array([rows - 1, cols - 1]))
+        return jnp.sum(inb & (grid[cells[:, 0], cells[:, 1]] == Items.dirt)).astype(jnp.int32)
+
+    def beam_hits(state):
+        return jax.vmap(lambda loc: one(state.grid, loc))(state.agent_locs)
+
+    return beam_hits

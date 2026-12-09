@@ -1,9 +1,10 @@
 """
-599J: IPPO on Cleanup with an optional global-state suffix (conditions A0, A1, A3).
+599J: IPPO on Cleanup with an optional global-state suffix (conditions A0, A1, A3, A3-t, A5a, A3-t-noinv,
+A3-t-hunger).
 
 Based on algorithms/IPPO/ippo_cnn_cleanup.py (stock). Differences, all on purpose:
   1. CONDITION selects the suffix (suffix/conditions.py). A0 uses the stock
-     ActorCritic and no suffix. A1/A3 use suffix/network.py SuffixActorCritic.
+     ActorCritic and no suffix. A1/A3/A3-t/A5a use suffix/network.py SuffixActorCritic.
   2. Separate networks per agent only (PARAMETER_SHARING must be False).
   3. Each agent samples its action with its own random key. The stock loop used
      one key for all agents, so agents with near-identical logits (early in
@@ -16,6 +17,16 @@ Based on algorithms/IPPO/ippo_cnn_cleanup.py (stock). Differences, all on purpos
        frac_steps_polluted share of steps with pollution >= the apple threshold
        value_ev            value explained variance, mean over agents
        clean_actions_per_agent  clean-beam actions per agent per episode
+  5. A5a only: the runner state holds designated[NUM_ENVS] (this episode's designated agent), drawn at reset and
+     redrawn wherever an episode ends; each agent's suffix carries its own bit (suffix.conditions.agent_suffix).
+     Extra metrics: clean_actions_designated / clean_actions_others (per agent per episode),
+     return_designated / return_others (apples per agent per episode), designated_top_cleaner_frac
+     (share of episodes where the designated agent fires the clean beam most; chance = 1/7).
+  6. A3-t-noinv / A3-t-hunger: the apple-count channels of the image are zeroed (suffix.conditions.mask_obs, applied
+     in make_agent_obs). A3-t-hunger: the runner state also holds a tracker (recent apples per agent, recent
+     effective clean shots per env; suffix.conditions.update_tracker), reset at episode end.
+  7. All conditions (added 2026-12-04): effective_clean_shots_per_agent (clean beam fired with dirt in it, per agent
+     per episode) and clean_shots_bin_<k> (effective shots by all agents in the k-th tenth of the episode).
 Rewards are not changed.
 """
 import jax
@@ -30,8 +41,11 @@ from pathlib import Path
 import wandb
 
 from algorithms.utils import ActorCritic, Transition
-from suffix.conditions import apply_condition, check_condition, uses_suffix
-from suffix.global_state import SUFFIX_DIM, SUFFIX_NAMES, make_cleanup_global_state
+from socialjax.environments.cleanup.clean_up import Actions
+from suffix.conditions import (agent_suffix, check_condition, draw_designated, init_tracker, mask_obs,
+                               redraw_designated, suffix_dim, update_tracker, uses_designated, uses_suffix,
+                               uses_tracker)
+from suffix.global_state import SUFFIX_DIM, SUFFIX_NAMES, make_beam_hits, make_cleanup_global_state
 from suffix.network import SuffixActorCritic
 
 N_BINS = 10
@@ -43,7 +57,8 @@ def build_networks(condition, n_agents, action_dim, activation):
 
 
 def make_agent_obs(condition, image, suffix):
-    """image: [B, H, W, C], suffix: [B, SUFFIX_DIM] (already transformed)."""
+    """image: [B, H, W, C], suffix: [B, suffix_dim] (already transformed). Hides apple counts if the condition says so."""
+    image = mask_obs(condition, image)
     return (image, suffix) if uses_suffix(condition) else image
 
 
@@ -54,6 +69,7 @@ def make_train(config):
 
     raw_env = socialjax.make(config["ENV_NAME"], **config["ENV_KWARGS"])
     gs_fn = make_cleanup_global_state(raw_env)
+    beam_fn = make_beam_hits(raw_env)
     n_agents = raw_env.num_agents
     episode_len = config["ENV_KWARGS"]["num_inner_steps"]
 
@@ -77,7 +93,7 @@ def make_train(config):
     def train(rng):
         network = build_networks(condition, n_agents, env.action_space().n, config["ACTIVATION"])
         init_img = jnp.zeros((1, *obs_shape))
-        init_x = make_agent_obs(condition, init_img, jnp.zeros((1, SUFFIX_DIM)))
+        init_x = make_agent_obs(condition, init_img, jnp.zeros((1, suffix_dim(condition))))
         network_params = []
         for i in range(n_agents):
             rng, _rng = jax.random.split(rng)
@@ -97,18 +113,21 @@ def make_train(config):
         reset_rng = jax.random.split(_rng, config["NUM_ENVS"])
         obsv, env_state = jax.vmap(env.reset, in_axes=(0,))(reset_rng)
         gs0 = batched_gs(env_state)
+        rng, _rng = jax.random.split(rng)
+        designated0 = draw_designated(_rng, config["NUM_ENVS"], n_agents)  # used only by A5a
+        tracker0 = init_tracker(config["NUM_ENVS"], n_agents)  # used only by A3-t-hunger
 
         def _update_step(runner_state, unused):
             def _env_step(runner_state, unused):
-                train_state, env_state, last_obs, last_gs, update_step, rng = runner_state
-                suffix = apply_condition(condition, last_gs) if uses_suffix(condition) else None
+                train_state, env_state, last_obs, last_gs, designated, tracker, update_step, rng = runner_state
 
                 rng, _rng = jax.random.split(rng)
                 agent_keys = jax.random.split(_rng, n_agents)
                 obs_batch = jnp.transpose(last_obs, (1, 0, 2, 3, 4))  # [n_agents, NUM_ENVS, H, W, C]
                 env_act, log_prob, value, agent_obs = [], [], [], []
                 for i in range(n_agents):
-                    obs_i = make_agent_obs(condition, obs_batch[i], suffix)
+                    suffix_i = agent_suffix(condition, last_gs, designated, i, tracker) if uses_suffix(condition) else None
+                    obs_i = make_agent_obs(condition, obs_batch[i], suffix_i)
                     pi, value_i = network[i].apply(train_state[i].params, obs_i)
                     action = pi.sample(seed=agent_keys[i])
                     env_act.append(action)
@@ -116,32 +135,42 @@ def make_train(config):
                     value.append(value_i)
                     agent_obs.append(obs_i)
 
+                hits = jax.vmap(beam_fn)(env_state.env_state)  # [NUM_ENVS, n_agents], before the step
+                shots = (jnp.stack(env_act, axis=1) == Actions.zap_clean) & (hits > 0)
                 rng, _rng = jax.random.split(rng)
                 rng_step = jax.random.split(_rng, config["NUM_ENVS"])
                 obsv, env_state, reward, done, info = jax.vmap(env.step, in_axes=(0, 0, 0))(
                     rng_step, env_state, env_act
                 )
                 new_gs = batched_gs(env_state)
+                # The env auto-resets on episode end, so obsv already belongs to the next episode: redraw now.
+                rng, _rng = jax.random.split(rng)
+                new_designated = redraw_designated(_rng, designated, done["__all__"], n_agents)
+                new_tracker = update_tracker(tracker, reward > 0, shots, done["__all__"])
 
-                done = [v for v in done.values()]
+                done = [done[k] for k in done if k != "__all__"]
                 transition = []
                 for i in range(n_agents):
                     info_i = {k: v[:, i].reshape((config["NUM_ACTORS"], 1)) for k, v in info.items()}
                     transition.append(
                         Transition(done[i], env_act[i], value[i], reward[:, i], log_prob[i], agent_obs[i], info_i)
                     )
-                runner_state = (train_state, env_state, obsv, new_gs, update_step, rng)
-                # last_gs is the state the agents saw at this step.
-                return runner_state, (transition, last_gs)
+                runner_state = (train_state, env_state, obsv, new_gs, new_designated, new_tracker, update_step, rng)
+                # last_gs / designated are what the agents saw at this step.
+                return runner_state, (transition, last_gs, designated, shots)
 
-            runner_state, (traj_batch, gs_traj) = jax.lax.scan(_env_step, runner_state, None, config["NUM_STEPS"])
+            runner_state, (traj_batch, gs_traj, des_traj, shot_traj) = jax.lax.scan(
+                _env_step, runner_state, None, config["NUM_STEPS"])
 
-            train_state, env_state, last_obs, last_gs, update_step, rng = runner_state
-            last_suffix = apply_condition(condition, last_gs) if uses_suffix(condition) else None
+            train_state, env_state, last_obs, last_gs, designated, tracker, update_step, rng = runner_state
             last_obs_batch = jnp.transpose(last_obs, (1, 0, 2, 3, 4))
+
+            def _last_suffix(i):
+                return agent_suffix(condition, last_gs, designated, i, tracker) if uses_suffix(condition) else None
+
             last_val = jnp.stack(
                 [
-                    network[i].apply(train_state[i].params, make_agent_obs(condition, last_obs_batch[i], last_suffix))[1]
+                    network[i].apply(train_state[i].params, make_agent_obs(condition, last_obs_batch[i], _last_suffix(i)))[1]
                     for i in range(n_agents)
                 ],
                 axis=0,
@@ -230,6 +259,30 @@ def make_train(config):
             for k in range(n_agents):
                 metric[f"return_agent_{k}"] = returns[k]
 
+            if uses_designated(condition):
+                # des_traj: [NUM_STEPS, NUM_ENVS]. clean / rew: [n_agents, NUM_STEPS, NUM_ENVS].
+                clean = jnp.stack([traj_batch[i].info["clean_action_info"].reshape(des_traj.shape) for i in range(n_agents)])
+                rew = jnp.stack([traj_batch[i].reward.reshape(des_traj.shape) for i in range(n_agents)])
+                is_des = (des_traj[None] == jnp.arange(n_agents)[:, None, None]).astype(jnp.float32)
+                n_des = is_des.sum() / episode_len  # designated agent-episodes
+                n_oth = (1.0 - is_des).sum() / episode_len
+                metric["clean_actions_designated"] = (clean * is_des).sum() / n_des
+                metric["clean_actions_others"] = (clean * (1.0 - is_des)).sum() / n_oth
+                metric["return_designated"] = (rew * is_des).sum() / n_des
+                metric["return_others"] = (rew * (1.0 - is_des)).sum() / n_oth
+                if log_bins:  # one rollout = one aligned episode, so the designated agent is des_traj[0]
+                    per_agent = clean.sum(1)  # [n_agents, NUM_ENVS]
+                    top = jnp.argmax(per_agent, axis=0)
+                    metric["designated_top_cleaner_frac"] = ((top == des_traj[0]) & (per_agent.max(0) > 0)).mean()
+
+            # shot_traj: [NUM_STEPS, NUM_ENVS, n_agents] effective clean shots
+            n_episodes = config["NUM_STEPS"] * config["NUM_ENVS"] / episode_len
+            metric["effective_clean_shots_per_agent"] = shot_traj.sum() / n_episodes / n_agents
+            if log_bins:
+                s_bins = shot_traj.sum((1, 2)).reshape(N_BINS, -1).sum(axis=1) / config["NUM_ENVS"]
+                for k in range(N_BINS):
+                    metric[f"clean_shots_bin_{k}"] = s_bins[k]
+
             pollution = gs_traj[..., 0]  # [NUM_STEPS, NUM_ENVS]
             for j, name in enumerate(SUFFIX_NAMES):
                 metric[f"gs_{name}"] = gs_traj[..., j].mean()
@@ -245,11 +298,11 @@ def make_train(config):
             metric["env_step"] = update_step * config["NUM_STEPS"] * config["NUM_ENVS"]
             jax.debug.callback(lambda m: wandb.log(m), metric)
 
-            runner_state = (train_state, env_state, last_obs, last_gs, update_step, rng)
+            runner_state = (train_state, env_state, last_obs, last_gs, designated, tracker, update_step, rng)
             return runner_state, metric
 
         rng, _rng = jax.random.split(rng)
-        runner_state = (train_state, env_state, obsv, gs0, 0, _rng)
+        runner_state = (train_state, env_state, obsv, gs0, designated0, tracker0, 0, _rng)
         runner_state, metric = jax.lax.scan(_update_step, runner_state, None, config["NUM_UPDATES"])
         return {"runner_state": runner_state, "metrics": metric}
 
@@ -260,6 +313,7 @@ def evaluate(params, env, save_path, config):
     """Render one episode of the trained agents to a GIF (same suffix as in training)."""
     condition = config.get("CONDITION", "A0")
     gs_fn = jax.jit(make_cleanup_global_state(env))
+    beam_fn = jax.jit(make_beam_hits(env))
     network = build_networks(condition, env.num_agents, env.action_space().n, config.get("ACTIVATION", "relu"))
     apply_fns = [jax.jit(network[i].apply) for i in range(env.num_agents)]
     step_fn = jax.jit(env.step)
@@ -267,25 +321,35 @@ def evaluate(params, env, save_path, config):
     rng = jax.random.PRNGKey(0)
     rng, _rng = jax.random.split(rng)
     obs, state = env.reset(_rng)
+    rng, _rng = jax.random.split(rng)
+    designated = draw_designated(_rng, 1, env.num_agents)  # A5a only; fixed for the GIF episode
+    if uses_designated(condition):
+        print(f"GIF episode: designated agent = {int(designated[0])}")
+    tracker = init_tracker(1, env.num_agents)  # A3-t-hunger only
     pics = [env.render(state)]
     root_dir = Path("evaluation/cleanup")
     root_dir.mkdir(parents=True, exist_ok=True)
 
     for _ in range(config["GIF_NUM_FRAMES"]):
-        suffix = apply_condition(condition, gs_fn(state)[None]) if uses_suffix(condition) else None
+        gs = gs_fn(state)[None]
         actions = []
         for i in range(env.num_agents):
             img = jnp.expand_dims(obs[i], axis=0)
+            suffix = agent_suffix(condition, gs, designated, i, tracker) if uses_suffix(condition) else None
             pi, _ = apply_fns[i](params[i], make_agent_obs(condition, img, suffix))
             rng, _rng = jax.random.split(rng)
             actions.append(pi.sample(seed=_rng).squeeze())
+        shots = (jnp.stack(actions) == Actions.zap_clean) & (beam_fn(state) > 0)
         rng, _rng = jax.random.split(rng)
         obs, state, reward, done, info = step_fn(_rng, state, actions)
+        ate = jnp.stack([jnp.reshape(reward[i], ()) for i in range(env.num_agents)]) > 0
+        tracker = update_tracker(tracker, ate[None], shots[None], jnp.reshape(done["__all__"], (1,)))
         pics.append(env.render(state))
 
     print("Saving Episode GIF")
     pics = [Image.fromarray(np.array(img)) for img in pics]
-    gif_path = root_dir / f"{env.num_agents}-agents_{condition}_seed-{config['SEED']}_frames-{config['GIF_NUM_FRAMES']}.gif"
+    des = f"_designated-{int(designated[0])}" if uses_designated(condition) else ""
+    gif_path = root_dir / f"{env.num_agents}-agents_{condition}_seed-{config['SEED']}{des}_frames-{config['GIF_NUM_FRAMES']}.gif"
     pics[0].save(gif_path, format="GIF", save_all=True, optimize=False, append_images=pics[1:], duration=200, loop=0)
 
 

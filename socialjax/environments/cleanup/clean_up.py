@@ -1444,6 +1444,7 @@ class Clean_up(MultiAgentEnv):
             self.step_env = _step
             self.reset = reset
             self.get_obs_point = _get_obs_point
+        self.get_obs = _get_obs  # 599J: read-only access for probes that edit the state mid-episode
         ################################################################################
 
     @property

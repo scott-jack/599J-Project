@@ -1,0 +1,74 @@
+
+== seed 0 A0
+  first step pollution>=0.4: mean 0 (min 0, max 0)
+  episodes that EVER go back below 0.4 after that: 97.7%  (7122 env-steps total)
+  min pollution after step 300, over all episodes: 0.407; mean 0.872
+  pollution < 0.4 at any step after step 100: 9.4% of episodes
+  episodes with apple regrowth after step 100: 4.7%
+  apples eaten per episode (all agents): 312; steps 0-100: 304.6; after step 100: 7.6; after first crossing+20: 306.63
+  apples on map after step 300: max 1  mean 0.000
+  steps   0-100: at_river 0.197  clean-action rate 0.071  pollution 0.380
+  steps 100-300: at_river 0.155  clean-action rate 0.094  pollution 0.718
+  steps 300-999: at_river 0.158  clean-action rate 0.094  pollution 0.872
+
+== seed 0 A3 (true suffix)
+  first step pollution>=0.4: mean 0 (min 0, max 0)
+  episodes that EVER go back below 0.4 after that: 100.0%  (10813 env-steps total)
+  min pollution after step 300, over all episodes: 0.371; mean 0.794
+  pollution < 0.4 at any step after step 100: 54.7% of episodes
+  episodes with apple regrowth after step 100: 46.1%
+  apples eaten per episode (all agents): 796; steps 0-100: 712.4; after step 100: 83.3; after first crossing+20: 781.81
+  apples on map after step 300: max 5  mean 0.012
+  steps   0-100: at_river 0.173  clean-action rate 0.080  pollution 0.324
+  steps 100-300: at_river 0.251  clean-action rate 0.086  pollution 0.658
+  steps 300-999: at_river 0.479  clean-action rate 0.113  pollution 0.794
+    report("A0", rollout("A0", load(ARGS.a0)))
+    report("A0", rollout("A0", load(ARGS.a0)))
+
+== seed 1 A0
+  first step pollution>=0.4: mean 0 (min 0, max 0)
+  episodes that EVER go back below 0.4 after that: 100.0%  (9011 env-steps total)
+  min pollution after step 300, over all episodes: 0.611; mean 0.876
+  pollution < 0.4 at any step after step 100: 28.1% of episodes
+  episodes with apple regrowth after step 100: 17.2%
+  apples eaten per episode (all agents): 532; steps 0-100: 497.0; after step 100: 34.8; after first crossing+20: 521.72
+  apples on map after step 300: max 1  mean 0.001
+  steps   0-100: at_river 0.183  clean-action rate 0.076  pollution 0.350
+  steps 100-300: at_river 0.129  clean-action rate 0.094  pollution 0.696
+  steps 300-999: at_river 0.136  clean-action rate 0.095  pollution 0.876
+
+== seed 1 A3 (true suffix)
+  first step pollution>=0.4: mean 0 (min 0, max 0)
+  episodes that EVER go back below 0.4 after that: 100.0%  (10524 env-steps total)
+  min pollution after step 300, over all episodes: 0.413; mean 0.801
+  pollution < 0.4 at any step after step 100: 57.8% of episodes
+  episodes with apple regrowth after step 100: 47.7%
+  apples eaten per episode (all agents): 735; steps 0-100: 690.6; after step 100: 44.2; after first crossing+20: 722.37
+  apples on map after step 300: max 1  mean 0.008
+  steps   0-100: at_river 0.180  clean-action rate 0.041  pollution 0.327
+  steps 100-300: at_river 0.253  clean-action rate 0.092  pollution 0.670
+  steps 300-999: at_river 0.493  clean-action rate 0.113  pollution 0.801
+
+== seed 2 A0
+  first step pollution>=0.4: mean 0 (min 0, max 0)
+  episodes that EVER go back below 0.4 after that: 99.2%  (7274 env-steps total)
+  min pollution after step 300, over all episodes: 0.443; mean 0.870
+  pollution < 0.4 at any step after step 100: 5.5% of episodes
+  episodes with apple regrowth after step 100: 3.9%
+  apples eaten per episode (all agents): 340; steps 0-100: 330.9; after step 100: 9.0; after first crossing+20: 330.42
+  apples on map after step 300: max 0  mean 0.000
+  steps   0-100: at_river 0.176  clean-action rate 0.059  pollution 0.375
+  steps 100-300: at_river 0.138  clean-action rate 0.094  pollution 0.716
+  steps 300-999: at_river 0.142  clean-action rate 0.095  pollution 0.870
+
+== seed 2 A3 (true suffix)
+  first step pollution>=0.4: mean 0 (min 0, max 0)
+  episodes that EVER go back below 0.4 after that: 96.1%  (8898 env-steps total)
+  min pollution after step 300, over all episodes: 0.395; mean 0.805
+  pollution < 0.4 at any step after step 100: 39.8% of episodes
+  episodes with apple regrowth after step 100: 32.0%
+  apples eaten per episode (all agents): 633; steps 0-100: 596.7; after step 100: 35.8; after first crossing+20: 608.62
+  apples on map after step 300: max 0  mean 0.000
+  steps   0-100: at_river 0.193  clean-action rate 0.057  pollution 0.342
+  steps 100-300: at_river 0.265  clean-action rate 0.094  pollution 0.674
+  steps 300-999: at_river 0.468  clean-action rate 0.113  pollution 0.805

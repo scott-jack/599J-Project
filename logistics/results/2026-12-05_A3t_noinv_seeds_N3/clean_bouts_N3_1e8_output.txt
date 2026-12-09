@@ -1,0 +1,11 @@
+/workspace/venv/lib/python3.10/site-packages/jax/_src/ops/scatter.py:108: FutureWarning: scatter inputs have incompatible types: cannot safely cast value from dtype=int32 to dtype=int16 with jax_numpy_dtype_promotion='standard'. In future JAX releases this will result in an error.
+  warnings.warn(
+2026-12-06 06:04:32.036738: W external/xla/xla/service/gpu/autotuning/dot_search_space.cc:200] All configs were filtered out because none of them sufficiently match the hints. Maybe the hints set does not contain a good representative set of valid configs?Working around this by using the full hints set instead.
+
+== 20261206T054741Z_cleanup_suffix_A3-t-noinv_s0_n3_start042_1e8_e30cc585eb2a  (condition A3-t-noinv, 128 episodes, gap 30, respawn window 50)
+  effective clean shots per episode, by agent: a0:0.0 a1:75.6 a2:152.1
+  apples per episode, by agent:                a0:916 a1:699 a2:557
+  respawns per episode, by agent:              a0:0.1 a1:0.0 a2:14.9
+  main cleaner: agent 2. Its bouts per episode: mean 8.25; episodes with >= 2 bouts: 100%, >= 3: 100%
+  episodes where ANY agent has >= 2 bouts: 100%
+  later bouts (2nd, 3rd, ...; all agents): 14.18 per episode; 38% start within 50 steps after that agent respawned; start step median 538 (25-75%: 300-762)

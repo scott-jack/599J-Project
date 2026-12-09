@@ -1,15 +1,20 @@
 # RunPod notes (for the next agent or teammate)
 
-Last update: 2026-12-02 (US Pacific). Written for agents. Read `HANDOFF.md` first: hard rule 1 (no spending
+Last update: 2026-12-04 (US Pacific). Written for agents. Read `HANDOFF.md` first: hard rule 1 (no spending
 without Andrew's approval, state the cost estimate first) applies to every pod.
 
 ## Status
 
-- The pod used on 2026-12-02 (`kat5pe15d5349i`, 1x RTX 4090, Secure Cloud) is **terminated**. No pod is running.
-- All its outputs were copied to Andrew's laptop: `results_local/runpod_2026-12-02/` (git-ignored, about 30 MB).
-  - `runs/`: 8 run directories (checkpoints, metrics.jsonl, run_meta.json, train.log, GIFs).
-  - `pod_scripts_and_logs/`: the shell drivers (`smoke.sh`, `timing.sh`, `n7.sh`, `pilot.sh`), their logs, and the diagnostic.
-- Pilot figures and GIFs are also in the repo: `logistics/results/2026-12-02_pilot/`.
+- 2026-12-05 pod (1x RTX 4090): A3-t-noinv seeds 0-2 at 1e8 and N = 3 runs. All outputs on the laptop:
+  `results_local/runpod_2026-12-05/` (94 files, checked by checksum). Summary: `logistics/results/2026-12-05_A3t_noinv_seeds_N3/`.
+- 2026-12-06 pod (1x RTX 3090, $0.51/h, ~45 min per N = 7 run at 1e8): 13 control and seed runs overnight. All outputs on
+  the laptop: `results_local/runpod_2026-12-06/` (182 files, checked by checksum). Summary: `logistics/results/2026-12-06_seeds_0-5/`.
+- 2026-12-04 pod (`pdc3musonhigwk`, 1x RTX 4090): all work done, Andrew terminates it from the dashboard. Uptime about
+  9.5 h (21:00-06:30 UTC). All outputs are on the laptop: `results_local/runpod_2026-12-04/` (104 run files, checked by
+  checksum; `pod_scripts_and_logs/` has the drivers `run_*.sh`, logs, probe outputs, helper scripts).
+- 2026-12-03 pod (`nhdgoiomd2q405`): terminated, outputs in `results_local/runpod_2026-12-03/`.
+- 2026-12-02 pod (`kat5pe15d5349i`): terminated, outputs in `results_local/runpod_2026-12-02/`.
+- Summaries and small figures are in the repo: `logistics/results/` (index: `logistics/results/README.md`).
 
 ## What we used
 
@@ -57,6 +62,16 @@ Check: `/workspace/venv/bin/python -c "import jax; print(jax.devices())"` must s
 - The A3 suffix adds almost no time.
 - We ran one job at a time. To try several jobs on one GPU, add `--mem-fraction 0.3` to each (JAX otherwise
   takes 75% of GPU memory). We did not measure memory use or parallel throughput.
+
+## Notes from 2026-12-04
+
+- Code that is not pushed: rsync the working tree to the pod (`rsync -az -e "ssh -p <port>" suffix algorithms scripts tests
+  root@<ip>:/workspace/599J-Project/`), then run the unit tests there.
+- Run scripts with `PYTHONPATH=.` from the repo root (else `ModuleNotFoundError: socialjax`).
+- A Hydra key that is not in the config needs a `+` prefix: `+ENV_KWARGS.dirtSpawnProbability=0.7`.
+- Run long probes/evaluations in tmux too; a plain `ssh ... python ...` can hang after the job ends.
+- 5e7 steps with 7 agents: about 13 min (195 updates, 4.0 s each). 1e8: about 26 min. 1000-frame GIF: about 10 min.
+- Andrew's preference: copy results off the pod once, at the end of the session, not after every run.
 
 ## Things that went wrong (avoid them)
 
