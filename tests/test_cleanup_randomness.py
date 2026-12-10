@@ -61,7 +61,9 @@ def test_clean_up_reset_draws_use_distinct_keys():
     env = Clean_up(jit=False)
     seen = record_keys(lambda: env.reset(jax.random.PRNGKey(0)))
     keys = [k for _, k in seen]
-    assert len(keys) == 3, f"expected 2 shuffles and 1 heading draw, saw {len(keys)}"
+    # 599J: + the per-episode role rotation order (role_perm, drawn with its own fold_in key,
+    # so the upstream draws are unchanged).
+    assert len(keys) == 4, f"expected 2 shuffles, 1 heading draw and the 599J role order, saw {len(keys)}"
     assert len(set(keys)) == len(keys), "reset draws reused a key"
 
 

@@ -1,0 +1,23 @@
+# 599J: IPPO on Harvest with the observed-only orchestrator suffix (algorithms/IPPO/ippo_cnn_harvest_suffix.py,
+# same training code as Cleanup). Conditions: A0 | A3o | A3oF (suffix/conditions.py).
+defaults:
+  - ippo_base
+  - _self_
+  - reward: individual  # project hard rule: individual rewards only
+
+"ENV_NAME": "harvest_common_open"
+"CONDITION": "A0"
+"PARAMETER_SHARING": False  # independent selfish agents: one network per agent
+
+# A3oF: orchestrator forecast of the group's reward over the next FORECAST_HORIZON steps (suffix/forecast.py).
+# Harvest pays num_agents (7) per apple, so the scale is 10/7 to match Cleanup's forecast range.
+"FORECAST_HORIZON": 200
+"FORECAST_SCALE": 1.4285714
+"FORECAST_STEPS": 20
+
+"ENV_KWARGS":
+  "num_agents": 7
+  "num_inner_steps": 1000
+  "obs_size": 7
+  "cnn": True
+  "jit": True

@@ -1,0 +1,25 @@
+% Settings tried before the main setting, and the controlled healthy-start test. Seven agents unless stated.
+% "Shown": the agents see the state of the river and orchard (rows marked "clock" also see the time step).
+% River held: training pollution over the last 10 updates at or below 0.5 (as in Table S1); late pollution is
+% that value. Sources: results_local/validation_2026-12-07 (rows 1, 2, 8), results_local/runpod_2026-12-04
+% (rows 4-6), runpod_2026-12-05b (row 7), runpod_2026-12-06 (rows 9-10), and the pilot write-up
+% notes/results/2026-12-02_pilot/README.md (row 3; evaluation, not training, numbers).
+\begin{tabular}{llrcccc}
+\toprule
+ & & & \multicolumn{2}{c}{Shown the state} & \multicolumn{2}{c}{Not shown} \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Start pollution & Other differences from the main setting & Seeds & River held & Late pollution & River held & Late pollution \\
+\midrule
+0.40--0.50 & none (main setting) & 6 & 6 of 6 & 0.32--0.34 & 0 of 6 & 0.83--0.87 \\
+0.25--0.35 & none & 3 & 0 of 3 & 0.79--0.80 & 0 of 3 & 0.88 \\
+\midrule
+0.30 & clock; apple counter visible (first pilot) & 1 & 0 of 1 & 0.74$^{*}$ & 0 of 1 & 0.79$^{*}$ \\
+0.30 & clock; apple counter visible; $\gamma = 0.999$ & 1 & 0 of 1 & 0.75 & -- & -- \\
+0.30 & clock; apple counter visible; $\gamma = 0.999$; $3\times10^8$ steps & 1 & 0 of 1 & 0.76 & -- & -- \\
+0.20--0.60 & clock; apple counter visible; $\gamma = 0.999$; $3\times10^8$ steps & 1 & 0 of 1 & 0.76 & -- & -- \\
+0.20--0.60 & as the row above, with a 5$\times$5 view & 1 & 0 of 1 & 0.76 & 0 of 1 & 0.88 \\
+0.20--0.60 & 5$\times$5 view; $\gamma = 0.999$; $3\times10^8$ steps (alternate setting) & 3 & 0 of 3 & 0.80--0.81 & 0 of 3 & 0.88 \\
+0.20--0.60 & 2 agents; clock; apple counter visible; 5$\times$5 view; $\gamma = 0.999$; $3\times10^8$ steps & 1 & 0 of 1 & 0.88 & 0 of 1 & 0.88 \\
+0.20--0.60 & 3 agents; same as the row above & 1 & 0 of 1 & 0.86 & 0 of 1 & 0.88 \\
+\bottomrule
+\end{tabular}

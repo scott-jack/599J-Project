@@ -1,0 +1,34 @@
+# 599J: IPPO on Cleanup with the global-state suffix (algorithms/IPPO/ippo_cnn_cleanup_suffix.py).
+# All project conditions (A0, A1, A3, ...) run through this config, so they share one code path.
+defaults:
+  - ippo_base
+  - _self_
+  - reward: individual  # project hard rule: individual rewards only
+
+"ENV_NAME": "clean_up"
+"CONDITION": "A0"           # A0 (no suffix) | A1 (time only) | AZ (all zeros) | A3 (true state)
+                            # | A3I / A3R / A3Rs (A3 + identity / reputation planes). See suffix/conditions.py.
+"PARAMETER_SHARING": False  # independent selfish agents: one network per agent
+
+# A3oF: orchestrator forecast of the group's reward over the next FORECAST_HORIZON steps (suffix/forecast.py).
+"FORECAST_HORIZON": 200
+"FORECAST_SCALE": 10.0   # forecast = scale * mean reward per agent-step (Cleanup: 1 per apple)
+"FORECAST_STEPS": 20     # full-batch Adam steps per rollout
+
+"ENV_KWARGS":
+  "num_agents": 7
+  "num_inner_steps": 1000
+  "obs_size": 7                  # project default (upstream 11)
+  "initial_dirt_fraction": 0.3   # start pollution below the 0.4 apple threshold (upstream map: 0.47)
+  "initial_dirt_fraction_range": null  # [lo, hi]: random start pollution per reset. Set initial_dirt_fraction=null with it.
+  "cnn": True
+  "jit": True
+  # 599J validation block (defaults = off; values as in the env):
+  "remove_apple_counter": False        # "noinv": hide every agent's apple count (obs channels 15-17)
+  "svo": False                         # SocialJax SVO reward (baseline)
+  "svo_w": 0.5
+  "svo_ideal_angle_degrees": 45
+  "inequity_aversion": False           # inequity aversion reward (baseline)
+  "inequity_aversion_alpha": 5
+  "inequity_aversion_beta": 0.05
+  "inequity_aversion_smoothing": null  # 0.975 = Hughes et al. 2018 smoothed version (use this one)

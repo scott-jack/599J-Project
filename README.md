@@ -1,289 +1,201 @@
-<h1 align="center">SocialJax</h1>
+# Community Governance for Selfish Learners
 
+Code for the CSE 599J (University of Washington, Autumn 2026) project paper
+*Community Governance for Selfish Learners* by Zitong Andrew Chen, Jack Scott and Caleb Hsu.
 
-<p align="center">
-  <a href="https://arxiv.org/abs/2503.14576">
-    <img src="https://img.shields.io/badge/arXiv-2503.14576-B31B1B.svg" alt="arXiv"></a>
-  <a href="https://github.com/cooperativex/SocialJax/blob/main/LICENSE">
-    <img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="Apache 2.0 License"></a>
-  <a href="https://github.com/cooperativex/SocialJax/actions/workflows/speet_example.yml">
-    <img src="https://github.com/cooperativex/SocialJax/actions/workflows/speet_example.yml/badge.svg" alt="Pylint Status"></a>
-  <a href="https://iclr.cc/virtual/2026/poster/10009567">
-    <img src="https://img.shields.io/badge/ICLR-2026-8A2BE2.svg" alt="ICLR 2026"></a>
-</p>
+We train independent PPO agents in the SocialJax **Cleanup** environment, each rewarded only for the apples it
+eats, and change only what the agents are shown:
 
-> 🎉 **SocialJax has been accepted at ICLR 2026!**
+- **Shared state** (paper arm A3): three numbers about the commons (river pollution, apple level, share of agents
+  at the river), appended to every agent's CNN embedding.
+- **Reputation** (A0+Rep, A3+Rep): image planes with every visible agent's identity and its recent cleaning and
+  eating (exponential moving averages, decay 0.99).
 
-*A suite of sequential social dilemma environments for multi-agent reinforcement learning in JAX*
+With the shared state, seven selfish agents keep the river clean in 6 of 6 seeds through a one-volunteer division
+of labour; without it, or with reputation alone, the commons collapses.
 
-We've also released [OpenSocialJax](https://github.com/cooperativex/OpenSocialJax), an open-ended extension of Clean Up and Commons Harvest that tests whether LLM agents can discover hidden environment rules while adapting to other agents.
+This repository is a fork of [SocialJax](https://github.com/cooperativex/SocialJax) (base commit
+`67383704`, 2026-11-27). The upstream README is kept at [docs/SOCIALJAX_README.md](docs/SOCIALJAX_README.md).
 
-<p align="center">
-  <img src="docs/images/step_150_reward_common_coins.gif" alt="coins_common" width="19.2%">
-  <img src="docs/images/step_150_reward_common_harvestopen.gif" alt="harvest_open_common" width="18.5%">
-  <img src="docs/images/step_150_reward_common_closed.gif" alt="harvest_closed_common" width="18.5%">
-  <img src="docs/images/step_150_reward_common_cleanup.gif" alt="clean_up_common" width="19.8%">
-  <img src="docs/images/step_250_reward_common_coop_mining.gif" alt="coop_mining_common" width="14%">
-</p>
+---
 
-*Common Rewards* : a scenario where all agents share a single, unified reward signal. This approach ensures that all agents are aligned towards achieving the same objective, promoting collaboration and coordination among them.
+## Repository layout
 
-<p align="center">
-  <img src="docs/images/step_150_reward_individual_coins.gif" alt="coins_individual" width="19.2%">
-  <img src="docs/images/step_150_reward_individual_harvestopen.gif" alt="harvest_open_individual" width="18.5%">
-  <img src="docs/images/step_150_reward_individual_closed.gif" alt="harvest_closed_individual" width="18.5%">
-  <img src="docs/images/step_150_reward_individual_cleanup.gif" alt="clean_up_individual" width="19.8%">
-  <img src="docs/images/step_250_reward_individual_coop_mining.gif" alt="coop_mining_individual" width="14%">
-</p>
+| Path | Content |
+| --- | --- |
+| [`socialjax/environments/cleanup/clean_up.py`](socialjax/environments/cleanup/clean_up.py) | Cleanup env. Our additions (marked `599J`): random start pollution, hidden apple counter, reputation planes, extra logging |
+| [`suffix/`](suffix/) | The shared-state "suffix": global-state features ([`global_state.py`](suffix/global_state.py)), condition definitions ([`conditions.py`](suffix/conditions.py)), suffix network ([`network.py`](suffix/network.py)) |
+| [`algorithms/IPPO/ippo_cnn_cleanup_suffix.py`](algorithms/IPPO/ippo_cnn_cleanup_suffix.py) | IPPO trainer used for **every** run in the paper; config [`ippo_cnn_cleanup_suffix.yaml`](algorithms/IPPO/config/ippo_cnn_cleanup_suffix.yaml) |
+| [`scripts/`](scripts/) | Launcher, evaluation and analysis scripts, figure and table generators |
+| [`experiments/`](experiments/) | The run queues that produced the paper's runs, plus [`paper_analysis.sh`](experiments/paper_analysis.sh) for the post-hoc analyses |
+| [`experiments/exploratory/`](experiments/exploratory/) | Queues for exploratory conditions that are **not** in the paper |
+| [`paper/`](paper/) | Generated figures (`figures/`), LaTeX tables (`tables/`), and an early results-section draft (`results.tex`) |
+| [`tests/`](tests/) | Unit tests (`python -m pytest tests`) |
+| [`notes/`](notes/) | Research log: plans, dated result write-ups, runbooks. Read [`notes/README.md`](notes/README.md) |
+| everything else | Upstream SocialJax (other environments and algorithms), unchanged |
 
+## Paper arm ↔ code condition
 
-***Individual Rewards***: each agent is assigned its own reward, inherently encouraging selfish behavior.
+All runs hide the agents' own apple counter (`ENV_KWARGS.remove_apple_counter=true`, "noinv" in run names).
 
+| Paper | `--condition` | Extra overrides | What the agent gets |
+| --- | --- | --- | --- |
+| A0 (not shown) | `A0` | | stock observation |
+| A3 (shown the state) | `A3-t` | | + suffix `[pollution, apples, agents_at_river]` |
+| A0+Rep | `A0R` | | + identity planes + 2 reputation planes |
+| A0+SRep (Table D.1) | `A0Rs` | | as A0R, reputations shown on a random permutation of agents |
+| A3+Rep | `A3-tR` | | suffix + reputation |
+| A3+SRep | `A3-tRs` | | suffix + shuffled reputation |
+| Shared group reward | `A0` | `--reward common` | stock observation, every agent paid the group's apples |
 
-SocialJax leverages JAX's high-performance GPU capabilities to accelerate multi-agent reinforcement learning in sequential social dilemmas. We are committed to providing a more efficient and diverse suite of environments for studying social dilemmas. We provide JAX implementations of the following environments: Coins, Commons Harvest: Open, Commons Harvest: Closed, Clean Up, Territory, and Coop Mining, which are derived from [Melting Pot 2.0](https://github.com/google-deepmind/meltingpot/) and feature commonly studied mixed incentives.
+The env options a condition switches on are set in `suffix.conditions.condition_env_kwargs`, not in the Hydra
+config. `suffix/conditions.py` also defines many exploratory conditions (A1, AZ, A2, A3, A3o\*, OL\*, ...) that are
+not in the paper.
 
+## Setup
 
-Our [blog](https://sites.google.com/view/socialjax/home) presents more details and analysis on agents' policy and performance.
-
-
-> 📌 To reproduce the paper's training curves, use the [`SocialJax v1.1.0`](https://github.com/cooperativex/SocialJax/releases/tag/socialjax_v1.1.0) release; later versions fix an agent-overlap bug that might change environment dynamics.
-
-## Installation
-
-First: Clone the repository
-```bash
-git clone https://github.com/cooperativex/SocialJax.git
-cd SocialJax
-```
-
-
-Second: Environment Setup.
-
-Option one: Using poetry, make sure you have python 3.10
-  1. Install Poetry
-       ```bash
-       curl -sSL https://install.python-poetry.org | python3 -
-       export PATH="$HOME/.local/bin:$PATH"
-       ```
-
-  2. Install requirements
-       ```bash
-       poetry install --no-root
-       ```
-       ```bash
-       export PYTHONPATH=$PWD:$PYTHONPATH
-       ```
-  3. Run code
-       ```bash
-       poetry run python algorithms/train.py --algo IPPO --env coins
-       ```
-
-Option two: conda with requirements.txt
-  1. Conda
-       ```bash
-       conda create -n SocialJax python=3.10
-       conda activate SocialJax
-       ```
-
-  2. Install requirements
-       ```bash
-       pip install -r requirements.txt
-       ```
-       ```bash
-       export PYTHONPATH=$PWD:$PYTHONPATH
-       ```
-
-  3. Run code
-       ```bash
-       python algorithms/train.py --algo IPPO --env coins
-       ```
-
-Option three: conda with environment.yml
-
-  1. Install requirements
-       ```bash
-       conda env create -f environment.yml
-       ```
-       ```bash
-       export PYTHONPATH=$PWD:$PYTHONPATH
-       ```
-
-  2. Run code
-       ```bash
-       python algorithms/train.py --algo IPPO --env coins
-       ```
-
-## Training
-
-All training is launched through a single entry point that dispatches by `--algo` and `--env`:
+Python 3.10, JAX 0.6.2. The script uses [uv](https://docs.astral.sh/uv/) and installs the pinned versions in
+`requirements.txt`.
 
 ```bash
-python algorithms/train.py --algo <ALGO> --env <ENV> [HYDRA_OVERRIDES...]
+git clone https://github.com/scott-jack/599J-Project.git && cd 599J-Project
+bash scripts/setup_env.sh .venv cuda     # Linux + NVIDIA GPU
+bash scripts/setup_env.sh .venv cpu      # Mac / CPU: pipeline checks only
 ```
 
-`--algo` selects the algorithm family; `--env` selects the per-env config (resolving to
-`algorithms/<ALGO>/config/<algo>_cnn_<env>.yaml`). Anything after these two flags is
-forwarded verbatim to Hydra as key=value overrides.
-
-### Supported algorithms
-
-| `--algo` | Description |
-|---|---|
-| `IPPO` | Independent PPO |
-| `SVO` | [Social Value Orientation (PPO with SVO reward shaping)](algorithms/SVO/README.md) |
-| `MAPPO` | Multi-Agent PPO (centralised critic) |
-| `TRANSFER` | [Self-interest reward exchange](algorithms/TRANSFER/README.md) |
-| `VDN` | Value Decomposition Networks (Q-learning) |
-
-### `--env` values
-
-Env names are unified across all algorithms (the per-env yamls live in
-`algorithms/<ALGO>/config/<algo>_cnn_<env>.yaml`):
-
-| Environment | `--env` |
-|---|---|
-| Coins | `coins` |
-| Clean Up | `cleanup` |
-| Coop Mining | `coop_mining` |
-| Gift | `gift` |
-| Mushrooms | `mushrooms` |
-| Harvest: Open | `harvest_open` |
-| Harvest: Closed | `harvest_closed` |
-| Harvest: Partnership | `harvest_partnership` |
-| PD Arena | `pd_arena` |
-
-### IPPO — common vs individual reward
-
-IPPO supports two reward modes: **common** (all agents share one summed reward) and **individual** (each agent gets its own reward — selfish baseline). Pick via the `reward` Hydra group; checkpoint and wandb name automatically get a `_reward_<mode>` suffix so both variants coexist.
+Check the install with a smoke run (8,000 steps and a 20-frame GIF, seven agents; about 2.5 minutes on an M-series
+MacBook CPU) and the unit tests:
 
 ```bash
-python algorithms/train.py --algo IPPO --env coins reward=common
-python algorithms/train.py --algo IPPO --env coins reward=individual
+.venv/bin/python scripts/launch.py --env cleanup_suffix --condition A3-t --seed 0 --smoke -- ENV_KWARGS.remove_apple_counter=true
+.venv/bin/python -m pip install pytest && .venv/bin/python -m pytest tests
 ```
 
-### [SVO — Social Value Orientation](algorithms/SVO/README.md)
+## 1. Train
 
-SVO trains on individual rewards but shapes them toward a target orientation. The
-strength (`svo_w`) and ideal angle (`svo_ideal_angle_degrees`) live under `ENV_KWARGS`:
+Every run goes through [`scripts/launch.py`](scripts/launch.py). It always uses individual reward unless `--reward common`
+is passed, and writes `<out-root>/runs/<UTC time>_cleanup_suffix_<condition>_s<seed>_<tag>_<host>/` with
+`run_meta.json` (git commit, full command, GPU, JAX version), `metrics.jsonl` (one line per PPO update),
+`hydra/.hydra/config.yaml` (all hyperparameters), `train.log` and `checkpoints/`.
+
+One run of the main setting (seven agents, start pollution drawn from U[0.40, 0.50] at every reset, 7×7 view,
+γ = 0.99, 1e8 steps; hyperparameters as in Table A.1):
 
 ```bash
-python algorithms/train.py --algo SVO --env coins
-python algorithms/train.py --algo SVO --env coins ENV_KWARGS.svo_w=0.5 ENV_KWARGS.svo_ideal_angle_degrees=45
+.venv/bin/python scripts/launch.py --env cleanup_suffix --condition A3-t --seed 0 --reward individual \
+  --out-root ~/599j --tag noinv_v7_r4050_1e8 -- \
+  GAMMA=0.99 TOTAL_TIMESTEPS=1e8 GIF_NUM_FRAMES=0 ENV_KWARGS.num_agents=7 ENV_KWARGS.obs_size=7 \
+  ENV_KWARGS.initial_dirt_fraction=null "ENV_KWARGS.initial_dirt_fraction_range=[0.4,0.5]" \
+  ENV_KWARGS.remove_apple_counter=true
 ```
 
-### [TRANSFER — self-interest schedule transfer](algorithms/TRANSFER/README.md)
+### The paper's runs
 
-TRANSFER mixes individual rewards by a self-interest weight `s_interest` (fixed per env
-in `transfer_cnn_<env>.yaml`, optionally scheduled over training). Override it inline via
-`ENV_KWARGS`:
+We ran the queues below on RunPod (1× RTX 4090 or 3090 per pod, three pods in parallel, `NLANES=3 LANE=k` on pod
+k = 0, 1, 2). A seven-agent 1e8 run takes about 35–45 minutes. Each queue trains, then evaluates its own runs
+(256 episodes per run) and writes `eval/*.json`. Defaults: `REPO=/workspace/599J-Project`,
+`PY=/workspace/venv/bin/python`, `OUT=/workspace/599j`; set them for another machine.
+
+| Queue | Paper runs | Command (per pod k) |
+| --- | --- | --- |
+| [`experiments/queue_validation.sh`](experiments/queue_validation.sh) | A3 and A0 (6 seeds each); shared group reward (3); start U[0.25, 0.35] (3 each); two agents (3 each); alternate setting (3 each); probes on the A3 runs | `NLANES=3 LANE=k bash experiments/queue_validation.sh` |
+| [`experiments/queue_reputation.sh`](experiments/queue_reputation.sh) | A0+Rep, A0+SRep, A3+Rep, A3+SRep, seeds 0–2; zap targeting | `NLANES=3 LANE=k bash experiments/queue_reputation.sh` |
+| same, more seeds | A0+Rep and A3+Rep, seeds 3–5 | `SEEDS="3 4 5" ONLY="0 1 2 6 7 8" EVAL_NAME=rep2 SKIP_SMOKE=1 NLANES=3 LANE=k bash experiments/queue_reputation.sh` |
+| [`experiments/queue_agents.sh`](experiments/queue_agents.sh) | Group size: A3 at N = 3, 4, 5, 10, 14 and A0 at N = 14 (3 seeds each), with false-reading rollouts | `NLANES=3 LANE=k bash experiments/queue_agents.sh` |
+
+`queue_validation.sh` also trains runs that the paper does not report (a shuffled-suffix control A2-t, SVO and
+inequity-aversion baselines, counter-visible baselines). To train only the paper's runs from it:
 
 ```bash
-python algorithms/train.py --algo TRANSFER --env coins
-python algorithms/train.py --algo TRANSFER --env pd_arena ENV_KWARGS.s_interest=0.4
+ONLY="0 1 2 3 4 5 6 7 8 9 10 11 27 28 29 39 40 41 42 43 44 45 46 47 48 49 50 54 55 56 57 58 59" \
+  NLANES=3 LANE=k bash experiments/queue_validation.sh
 ```
 
-### Hydra overrides
+`DRY_RUN=1` prints every run of a queue without training.
+
+## 2. Post-hoc analyses
+
+After the queues finish on a pod, run the analyses that are not part of the queues (social metrics, held-input
+probes, false "clean" reading, transfer across start pollutions, the environment frame):
 
 ```bash
-# Override hyperparameters
-python algorithms/train.py --algo IPPO --env coins SEED=42 LR=1e-4 NUM_ENVS=128
-
-# Multi-seed grid (Hydra multirun)
-python algorithms/train.py --algo MAPPO --env cleanup -m SEED=42,52,62
-
-# Override nested ENV_KWARGS
-python algorithms/train.py --algo SVO --env coins ENV_KWARGS.svo_w=0.8
-
-# VDN's hyperparameters live under an `alg.*` namespace
-python algorithms/train.py --algo VDN --env coins alg.NUM_ENVS=32 alg.LR=1e-4
-
-# Turn off wandb (useful for local smoke testing)
-python algorithms/train.py --algo IPPO --env coins WANDB_MODE=disabled
+NLANES=3 LANE=k bash experiments/paper_analysis.sh
 ```
 
-## Environments
+The table in the header of [`paper_analysis.sh`](experiments/paper_analysis.sh) lists each output and the figure or
+table it feeds. During the project these analyses were run by hand with the same scripts and settings; the
+script collects those commands in one place.
 
-We introduce the environments and use Schelling diagrams to demonstrate whether the environments are social dilemmas. 
+## 3. Collect results
 
-| Environment                  | Description                                                                                      | Schelling Diagrams Proof |
-|------------------------------|--------------------------------------------------------------------------------------------------|:------------------------:|
-| Coins                        | [Link](https://github.com/cooperativex/SocialJax/tree/main/socialjax/environments/coin_game)     |&check;                   |
-| Commons Harvest: Open        | [Link](https://github.com/cooperativex/SocialJax/tree/main/socialjax/environments/common_harvest)|&check;                   |
-| Commons Harvest: Closed      | [Link](https://github.com/cooperativex/SocialJax/tree/main/socialjax/environments/common_harvest)|&check;                   |
-| Commons Harvest: partnership | [Link](https://github.com/cooperativex/SocialJax/tree/main/socialjax/environments/common_harvest)|&check;                   |
-| Clean Up                     | [Link](https://github.com/cooperativex/SocialJax/tree/main/socialjax/environments/cleanup)       |&check;                   |
-| Territory                    | [Link](https://github.com/cooperativex/SocialJax/tree/main/socialjax/environments/territory)     |&cross;                   |
-| Coop Mining                  | [Link](https://github.com/cooperativex/SocialJax/tree/main/socialjax/environments/coop_mining)   |&check;                   |
-| Mushrooms                    | [Link](https://github.com/cooperativex/SocialJax/tree/main/socialjax/environments/mushrooms)     |&check;                   |
-| Gift Refinement              | [Link](https://github.com/cooperativex/SocialJax/tree/main/socialjax/environments/gift)          |&check;                   |
-| Prisoners Dilemma: Arena     | [Link](https://github.com/cooperativex/SocialJax/tree/main/socialjax/environments/pd_arena)      |&check;                   |
+Copy each pod's `runs/` and `eval/` to the laptop, one folder per lane:
 
-#### Important Notes:
-- *Due to algorithmic limitations, agents may not always learn the optimal actions. As a result, Schelling diagrams can prove that the environment is social dilemmas, but they cannot definitively prove that the environment is not social dilemmas.*
-
-- *Territory might not be Social diagram, but as long as the agents' behaviors are interesting, Territory holds intrinsic value.*
-  
-## Quick Start
-
-SocialJax interfaces follow [JaxMARL](https://github.com/FLAIROx/JaxMARL/) which takes inspiration from the [PettingZoo](https://github.com/Farama-Foundation/PettingZoo) and [Gymnax](https://github.com/RobertTLange/gymnax).
-
-### Make an Environment
-You can create an environment using the ```make``` function:
-```python
-import jax
-import socialjax
-
-env = make('clean_up')
+```bash
+bash experiments/sync_from_pod.sh <pod-ip> <ssh-port> results_local/validation_2026-12-07/lane0 599j/queue_lane0.log
 ```
 
-### Example
+The figure and table code reads `results_local/validation_2026-12-07/lane*/{runs,eval}` by default.
 
-Find more fixed policy [examples](https://github.com/cooperativex/SocialJax/tree/main/fixed_policy).
+## 4. Figures and tables
 
-```python
-import jax
-import socialjax
-from socialjax import make
+These need only numpy and matplotlib (no JAX, no GPU):
 
-num_agents = 7
-env = make('clean_up', num_agents=num_agents)
-rng = jax.random.PRNGKey(259)
-rng, _rng = jax.random.split(rng)
-
-for t in range(100):
-     rng, *rngs = jax.random.split(rng, num_agents+1)
-     actions = [jax.random.choice(
-          rngs[a],
-          a=env.action_space(0).n,
-          p=jnp.array([0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1])
-     ) for a in range(num_agents)]
-
-     obs, state, reward, done, info = env.step_env(
-          rng, old_state, [a for a in actions]
-            )
+```bash
+python scripts/paper_figures.py --root results_local/validation_2026-12-07 --out paper/figures
+python scripts/paper_tables.py  --root results_local/validation_2026-12-07 --out paper/tables
 ```
 
-### Speed test
+`--only 1 2` draws only some figures (keys in `paper_figures.py:main`).
 
-You can test the speed of our environments by running [speed_test_random.py](https://github.com/cooperativex/SocialJax/blob/main/speed_test/speed_test_random.py) or using the [colab](https://colab.research.google.com/github/cooperativex/SocialJax/blob/main/speed_test/speed_test_random.ipynb).
+| Paper | File | Made by |
+| --- | --- | --- |
+| Figure 1 (environment) | `paper/figures/fig0_environment` | `paper_figures.py` (frame from `paper_analysis.sh frames`) |
+| Figure 2 (agent architecture) | – | diagram, not generated by code |
+| Figure 3 (training curves) | `paper/figures/fig1_learning_curves` | `paper_figures.py`, from `metrics.jsonl` |
+| Figure 4 (one agent volunteers) | `paper/figures/fig2_equilibrium` | `paper_figures.py`, from `eval/fig2/*.npz` |
+| Figure 5 (social metrics) | `paper/figures/fig3_social_outcomes` | `paper_figures.py`, from `eval/social_lane*.json` |
+| Figure 6 (reputation) | `paper/figures/fig5_reputation` | `paper_figures.py`, from `eval/eval_*.json`, `eval/zap_targets_*.json` |
+| Figure B.1 (group size) | `paper/figures/fig6_agents` | `paper_figures.py`, from `queue_agents.sh` outputs |
+| Figure B.2 (two agents) | `paper/figures/figS1_two_agents` | `paper_figures.py`, from `eval/figS_n2/*.npz` |
+| Table A.1 (configuration) | – | [`ippo_base.yaml`](algorithms/IPPO/config/ippo_base.yaml) + queue overrides |
+| Table B.1 (false "clean" reading) | `paper/tables/false_reading.tex` | `paper_tables.py` |
+| Table C.1 (healthy-start settings) | `paper/tables/settings_tried.tex` | written by hand; sources in the file's header comment |
+| Table D.1 (every condition) | `paper/tables/summary.tex` | `paper_tables.py` |
+| Table D.2 (held inputs) | `paper/tables/held_inputs.tex` | `paper_tables.py`, from `eval/suffix_ablation_lane*.json` |
+| Table D.3 (transfer) | `paper/tables/transfer.tex` | `paper_tables.py`, from `eval/transfer*_lane*.json` |
 
+`fig4_incentives`, `fig7_settings` and `role_swaps.tex` are generated but not used in the final paper.
 
-## Citation
+### Releasing the evaluation data
 
-If you use SocialJax in your research, please cite:
+Raw run directories (checkpoints) stay off GitHub. To put the small files the figures and tables read
+(`metrics.jsonl`, configs, `eval/*.json|txt|npz`) in the repo:
 
-```bibtex
-@inproceedings{guo2025socialjax,
-  title={{SocialJax}: An Evaluation Suite for Multi-agent Reinforcement Learning in Sequential Social Dilemmas},
-  author={Guo, Zihao and Shi, Shuqing and Willis, Richard and Tomilin, Tristan and Leibo, Joel Z. and Du, Yali},
-  booktitle={International Conference on Learning Representations (ICLR)},
-  year={2026},
-}
+```bash
+python scripts/export_paper_data.py --root results_local/validation_2026-12-07 --out paper/data --dry-run   # size check
+python scripts/export_paper_data.py --root results_local/validation_2026-12-07 --out paper/data
+python scripts/paper_figures.py --root paper/data && python scripts/paper_tables.py --root paper/data
 ```
 
+## Other useful commands
 
-## See Also
+```bash
+PYTHONPATH=. python scripts/eval_runs.py <run_dir> [...] --episodes 256 --compare A3-t-noinv A0-noinv  # rank-sum test
+PYTHONPATH=. python scripts/diag_rollout.py <run_dir>          # per-episode diagnostics of a trained run
+PYTHONPATH=. python scripts/render_gif.py <run_dir>            # GIF of one episode from a checkpoint
+PYTHONPATH=. python scripts/make_videos.py <run_dir> [...]     # MP4 with a side panel of pollution, cleaning, apples
+python scripts/plot_metrics.py <run_dir> [...]                 # training curves from metrics.jsonl
+```
 
-[JaxMARL](https://github.com/flairox/jaxmarl): accelerated MARL environments with baselines in JAX.
+## Exploration that is not in the paper
 
-[PureJaxRL](https://github.com/luchris429/purejaxrl): JAX implementation of PPO, and demonstration of end-to-end JAX-based RL training.
+The project tried many settings before the main one. Write-ups, figures and GIFs are in
+[`notes/results/`](notes/results/) (index: [`notes/results/README.md`](notes/results/README.md)) and the plans in
+[`notes/plans/`](notes/plans/). Work from other team branches is archived in
+[`notes/branches/`](notes/branches/), with the commit each piece ran on. Table C.1's lower rows come from these
+runs.
+
+## Acknowledgements
+
+Built on SocialJax (Guo et al., ICLR 2026), Apache-2.0 licence ([LICENSE](LICENSE)). Parts of the code were
+written with an AI coding assistant (Claude); see the paper's AI use statement.

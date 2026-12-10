@@ -18,12 +18,19 @@ from omegaconf import OmegaConf
 import wandb
 
 import socialjax
+import pickle
+import numpy as np
 from algorithms.utils import save_params, load_params, evaluate_ippo as evaluate
 
 
-def single_run(config, make_train, *, wandb_name):
-    """One training run, saving + evaluating at the end."""
+def single_run(config, make_train, *, wandb_name, evaluate_fn=None):
+    """One training run, saving + evaluating at the end.
+
+    599J: evaluate_fn lets a per-env module supply its own GIF evaluation
+    (default: the stock evaluate_ippo). GIF_NUM_FRAMES <= 0 skips the GIF.
+    """
     config = OmegaConf.to_container(config)
+    evaluate_fn = evaluate_fn or evaluate
 
     # Reward suffix lets common/individual runs of the same env coexist on disk
     # and in wandb. Hidden behind .get() so the runner still works for any
@@ -60,7 +67,15 @@ def single_run(config, make_train, *, wandb_name):
             save_path = f"./checkpoints/individual/{filename}_{i}.pkl"
             save_params(train_state[i], save_path)
             params.append(load_params(save_path))
-    evaluate(params, socialjax.make(config["ENV_NAME"], **config["ENV_KWARGS"]), save_path, config)
+    # 599J: extra parameter sets returned by make_train (e.g. the A3oF forecaster), saved next to the agents.
+    for name, extra in out.get("extra_params", {}).items():
+        extra = jax.tree.map(lambda x: x[0], extra)
+        with open(f"./checkpoints/individual/{filename}_{name}.pkl", "wb") as f:
+            pickle.dump(jax.tree.map(lambda x: np.array(x), extra), f)
+    if config.get("GIF_NUM_FRAMES", 0) > 0:
+        evaluate_fn(params, socialjax.make(config["ENV_NAME"], **config["ENV_KWARGS"]), save_path, config)
+    else:
+        print("GIF_NUM_FRAMES <= 0: skipping the evaluation GIF")
 
 
 def tune(default_config, make_train, *, sweep_name):

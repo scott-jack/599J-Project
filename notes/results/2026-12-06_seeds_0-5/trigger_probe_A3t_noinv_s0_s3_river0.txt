@@ -1,0 +1,48 @@
+/Users/zitongchen/Desktop/uw-stuff/year-4/26au/CSE599J/project/599J-Project/.venv/lib/python3.10/site-packages/jax/_src/ops/scatter.py:108: FutureWarning: scatter inputs have incompatible types: cannot safely cast value from dtype=int32 to dtype=int16 with jax_numpy_dtype_promotion='standard'. In future JAX releases this will result in an error.
+  warnings.warn(
+
+######## 20261206T024701Z_cleanup_suffix_A3-t-noinv_s0_start042_1e8_e30cc585eb2a  (condition A3-t-noinv; cleaner = agent 2; 128 episodes; reset at step 300)
+        variant          steps | cleaner shots cleaner fire other shots | near river pollution <0.4 any | apples (all)
+           none  0-100 (start) |          22.8        0.230         0.1 |       0.22     0.285     100% |        954.6
+           none        200-300 |          24.2        0.243         0.0 |       0.21     0.321      99% |        750.8
+           none        300-400 |          23.9        0.240         0.0 |       0.22     0.330     100% |        670.4
+           none        400-600 |          47.2        0.237         0.1 |       0.22     0.325     100% |       1422.1
+          river        300-400 |           0.3        0.004         0.0 |       0.10     0.146     100% |       2000.5
+          river        400-600 |          44.1        0.222         0.1 |       0.22     0.328     100% |       1378.5
+            pos        300-400 |          23.7        0.238         0.1 |       0.23     0.341     100% |        586.8
+            pos        400-600 |          46.9        0.236         0.1 |       0.22     0.323     100% |       1464.9
+    cleaner_pos        300-400 |          25.1        0.253         0.0 |       0.23     0.335     100% |        621.1
+    cleaner_pos        400-600 |          45.8        0.230         0.1 |       0.22     0.323     100% |       1459.8
+            inv        300-400 |          23.9        0.240         0.0 |       0.22     0.330     100% |        670.4
+            inv        400-600 |          47.2        0.237         0.1 |       0.22     0.325     100% |       1422.1
+      river+pos        300-400 |           0.1        0.001         0.0 |       0.10     0.147     100% |       1914.2
+      river+pos        400-600 |          43.3        0.218         0.1 |       0.22     0.332     100% |       1326.7
+      river+inv        300-400 |           0.3        0.004         0.0 |       0.10     0.146     100% |       2000.5
+      river+inv        400-600 |          44.1        0.222         0.1 |       0.22     0.328     100% |       1378.5
+        pos+inv        300-400 |          23.7        0.238         0.1 |       0.23     0.341     100% |        586.8
+        pos+inv        400-600 |          46.9        0.236         0.1 |       0.22     0.323     100% |       1464.9
+        restart        300-400 |           0.0        0.000         0.0 |       0.08     0.035     100% |       2280.1
+        restart        400-600 |          32.8        0.166         0.1 |       0.19     0.304     100% |       1871.1
+
+######## 20261206T092933Z_cleanup_suffix_A3-t-noinv_s3_start042_1e8_593e833db117  (condition A3-t-noinv; cleaner = agent 4; 128 episodes; reset at step 300)
+        variant          steps | cleaner shots cleaner fire other shots | near river pollution <0.4 any | apples (all)
+           none  0-100 (start) |          20.6        0.207         0.1 |       0.23     0.297     100% |        885.9
+           none        200-300 |          23.7        0.238         0.0 |       0.23     0.321     100% |        732.2
+           none        300-400 |          22.2        0.225         0.0 |       0.23     0.328     100% |        682.7
+           none        400-600 |          46.8        0.236         0.1 |       0.24     0.326     100% |       1386.2
+          river        300-400 |           0.1        0.001         0.0 |       0.10     0.147     100% |       1978.4
+          river        400-600 |          43.4        0.219         0.1 |       0.23     0.330     100% |       1344.2
+            pos        300-400 |          23.3        0.235         0.1 |       0.24     0.337     100% |        600.5
+            pos        400-600 |          44.6        0.225         0.1 |       0.23     0.327     100% |       1393.2
+    cleaner_pos        300-400 |          23.6        0.238         0.0 |       0.25     0.336     100% |        620.3
+    cleaner_pos        400-600 |          45.6        0.231         0.1 |       0.23     0.326     100% |       1399.2
+            inv        300-400 |          22.2        0.225         0.0 |       0.23     0.328     100% |        682.7
+            inv        400-600 |          46.8        0.236         0.1 |       0.24     0.326     100% |       1386.2
+      river+pos        300-400 |           0.2        0.003         0.0 |       0.10     0.147     100% |       1923.5
+      river+pos        400-600 |          42.3        0.214         0.1 |       0.23     0.329     100% |       1381.4
+      river+inv        300-400 |           0.1        0.001         0.0 |       0.10     0.147     100% |       1978.4
+      river+inv        400-600 |          43.4        0.219         0.1 |       0.23     0.330     100% |       1344.2
+        pos+inv        300-400 |          23.3        0.235         0.1 |       0.24     0.337     100% |        600.5
+        pos+inv        400-600 |          44.6        0.225         0.1 |       0.23     0.327     100% |       1393.2
+        restart        300-400 |           0.0        0.000         0.0 |       0.09     0.035     100% |       2322.3
+        restart        400-600 |          32.4        0.165         0.1 |       0.20     0.306     100% |       1837.0
