@@ -32,12 +32,12 @@ plus the env options (extra observation planes) each condition switches on.
      Agents see only the orchestrator's message (one of ORCH_CODES, one-hot), zero during the watch phase. --
   OLg    message learned to predict the group's reward over the next ORCH_HORIZON steps.
   OLs    message learned to predict each agent's surprise G_i - V_i (its return beyond its own estimate).
-  -- validation block (logistics/plans/2026-12-07_validation.md); run with ENV_KWARGS.remove_apple_counter=true for "noinv" --
+  -- validation block (notes/plans/2026-12-07_validation.md); run with ENV_KWARGS.remove_apple_counter=true for "noinv" --
   A3-t   A3 without time: pollution, apples, agents_at_river (3 values). No clock in the suffix.
   A2     shuffled control: the first 3 values come from a random step of a different episode (the trainer
          keeps a buffer of the previous rollout's global states and samples from another env); time is real.
   A2-t   like A2 without time (3 values): realistic suffix statistics, no information, no clock.
-  -- reputation block (logistics/plans/2026-12-08_reputation.md). Identity planes + 2 reputation planes
+  -- reputation block (notes/plans/2026-12-08_reputation.md). Identity planes + 2 reputation planes
      (each visible agent's recent clean / eat EMA on its own cell, self included); rewards unchanged. --
   A0R    reputation only: no suffix, stock network input + identity + reputation planes.
   A0Rs   like A0R, but reputations shown on a randomly permuted body (new permutation each episode).

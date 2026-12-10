@@ -1,0 +1,11 @@
+2026-12-05. Who causes agent 2's position jumps in the N=3 A3-t-noinv 1e8 policy? (pod script: results_local/runpod_2026-12-05/pod_scripts_and_logs/zap_who.py,
+a copy of notes/branches/andrew-noinv-results/scripts/clean_bouts.py with N=3 that also records actions and positions; 128 episodes, start 0.42, spawn 0.5)
+
+zap actions per episode, by agent: [17.8, 1.9, 29.3]
+jumps per episode, by agent:       [0.1, 0.0, 14.9]
+a0: 7 jumps; agents firing zap at that step: {(): 5, (2,): 1, (0,): 1}; before jump on map edge: 71%; lands on spawn cell: 57%
+a1: 4 jumps; agents firing zap at that step: {(): 4}; before jump on map edge: 0%; lands on spawn cell: 25%
+a2: 1907 jumps; agents firing zap at that step: {(2,): 1772, (): 91, (0, 2): 33, (0,): 7, (1, 2): 4}; before jump on map edge: 99%; lands on spawn cell: 97%
+
+Reading: 95% of a2's jumps happen on a step where a2 itself fires zap, 99% start on the map edge, 97% land on a spawn cell.
+a2 zaps itself at the edge to teleport back to a spawn cell (env bug, see README).

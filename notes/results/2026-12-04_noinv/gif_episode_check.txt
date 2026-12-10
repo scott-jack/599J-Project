@@ -1,0 +1,17 @@
+2026-12-04. Why does the A3-noinv 1e8 GIF show no apples at all? (scripts: results_local/runpod_2026-12-04/pod_scripts_and_logs/gif_trace.py, start_dist.py, start_fixed.py)
+
+1. Replay of the GIF episode (evaluate(), PRNGKey 0), A3-noinv: the cleaner (agent 1) starts at (12, 23), far from the river,
+   fires 0 effective shots in steps 0-124 and 4 in 125-174. Pollution 0.42 -> 0.53 (step 100) -> 0.72 (step 200) -> 0.87.
+   It never gets below 0.4; 0 apples all episode. No other agent cleans.
+   A0-noinv GIF episode: pollution < 0.4 from step 6 to ~75 (50 apples), then lost; 0 apples after step 100.
+
+2. 256 normal episodes, steps 0-150 (start_dist.py):
+   A3-noinv   (cleaner a1): cleaner shots mean 21.1, median 21, 0% of episodes with < 5 shots; pollution < 0.4 at some step 99%
+   A3-t-noinv (cleaner a5): mean 25.2, median 25, 0% < 5 shots; < 0.4 in 100%
+   A3 1e8     (cleaner a2): mean 15.4, median 15, 0% < 5 shots; < 0.4 in 100%
+
+3. The GIF's start layout with 64 different action draws (start_fixed.py), A3-noinv: cleaner shots mean 19.0; 1 of 64 episodes
+   with 0 shots; < 0.4 in 97%. A3-t-noinv on the same layout: mean 24.5, 0 failures, 100%.
+
+Conclusion: the A3-noinv GIF is a rare bad draw (~1-2%), not typical. Time does not weaken start cleaning; it ends cleaning
+around step 300. When the single cleaner fails, no other agent cleans.

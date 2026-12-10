@@ -1,4 +1,4 @@
-"""Evaluation for the validation block (logistics/plans/2026-12-07_validation.md): per seed, then per condition.
+"""Evaluation for the validation block (notes/plans/2026-12-07_validation.md): per seed, then per condition.
 
   PYTHONPATH=. python scripts/eval_runs.py <run_dir> [<run_dir> ...] [--episodes 256] [--json out.json]
          [--compare LABEL_A LABEL_B]

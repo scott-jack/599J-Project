@@ -139,9 +139,13 @@ def false_reading(root):
 def transfer(root, path="results_local/transfer/transfer.json"):
     """Policies evaluated at fixed start pollution levels (scripts/transfer_eval.py), grouped by the start range
     they were trained on. A seed holds the river when its late pollution (last 100 steps) is below 0.4."""
-    if not os.path.exists(path):
+    D = {}
+    for f in sorted(glob.glob(os.path.join(root, "lane*", "eval", "transfer*_lane?.json"))):  # experiments/paper_analysis.sh
+        D.update(json.load(open(f)))
+    if os.path.exists(path):  # the single file used for the submitted draft
+        D.update(json.load(open(path)))
+    if not D:
         return None, None
-    D = json.load(open(path))
     groups = [("r4050", "dead"), ("r2535", "healthy")]
     head = ["Start pollution", "Trained dead: river held", "Trained dead: apples per agent",
             "Trained healthy: river held", "Trained healthy: apples per agent"]
