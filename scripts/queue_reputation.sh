@@ -10,6 +10,7 @@
 # Usage on a pod (inside tmux):
 #   NLANES=3 LANE=k bash scripts/queue_reputation.sh   # k = 0, 1, 2; the smoke stage runs on lane 0 only
 #   ONLY="0 1" SKIP_SMOKE=1 SKIP_EVAL=1 DRY_RUN=1 WAIT_FOR=<log>
+#   SEEDS="3 4 5" EVAL_NAME=rep2 SKIP_SMOKE=1   # more seeds; eval outputs eval/eval_rep2_laneK.json etc.
 cd "${REPO:-/workspace/599J-Project}" || exit 1
 PY=${PY:-/workspace/venv/bin/python}
 OUT=${OUT:-/workspace/599j}
@@ -32,6 +33,7 @@ JOBS=(
 RUNS=()
 for j in "${JOBS[@]}"; do
   IFS='|' read -r cond seeds est <<< "$j"
+  seeds=${SEEDS:-$seeds}
   for s in $seeds; do RUNS+=("$cond|$s|$est"); done
 done
 
@@ -85,18 +87,18 @@ done
 if [ -z "$SKIP_EVAL" ] && [ -z "$DRY_RUN" ]; then
   mkdir -p "$OUT/eval"
   echo "EVAL start $(date -u +%H:%MZ)"
-  LIST="$OUT/eval/runs_rep_lane${LANE:-all}.txt"; : > "$LIST"
+  LIST="$OUT/eval/runs_${EVAL_NAME:-rep}_lane${LANE:-all}.txt"; : > "$LIST"
   for i in "${ORDER[@]}"; do
     mine "$i" || continue
     IFS='|' read -r cond seed est <<< "${RUNS[$i]}"
     ls -dt "$OUT"/runs/*cleanup_suffix_${cond}_s${seed}_${TAG}_* 2>/dev/null | head -1 >> "$LIST"
   done
   # shellcheck disable=SC2046
-  PYTHONPATH=. $PY scripts/eval_runs.py --episodes 256 --json "$OUT/eval/eval_rep_lane${LANE:-all}.json" \
+  PYTHONPATH=. $PY scripts/eval_runs.py --episodes 256 --json "$OUT/eval/eval_${EVAL_NAME:-rep}_lane${LANE:-all}.json" \
     $(cat "$LIST") 2>&1 | grep -v -i warn
   # Zap targeting from training (mean of the last 10 updates): who gets zapped, by reputation.
   # zap_hit_low_rep_share ~0.5 = indiscriminate; well above 0.5 = low cleaners are targeted.
-  $PY - $(cat "$LIST") <<"PYEOF" | tee "$OUT/eval/zap_rep_lane${LANE:-all}.txt"
+  $PY - $(cat "$LIST") <<"PYEOF" | tee "$OUT/eval/zap_${EVAL_NAME:-rep}_lane${LANE:-all}.txt"
 import json, os, sys
 keys = ["zap_hits_per_episode", "zap_hit_low_rep_share", "zap_hit_river_share", "zapped_low_rep", "zapped_high_rep"]
 for R in sys.argv[1:]:
@@ -104,6 +106,11 @@ for R in sys.argv[1:]:
     vals = {k: round(sum(r.get(k, 0.0) for r in rows) / len(rows), 3) for k in keys}
     print("ZAP", os.path.basename(R), vals)
 PYEOF
+  # Who gets zapped, from evaluation rollouts (cleaners vs the rest; scripts/zap_targets.py)
+  # shellcheck disable=SC2046
+  PYTHONPATH=. $PY scripts/zap_targets.py $(cat "$LIST") --episodes 64 \
+    --json "$OUT/eval/zap_targets_${EVAL_NAME:-rep}_lane${LANE:-all}.json" 2>&1 | grep -E "^ZAP|^    " \
+    | tee "$OUT/eval/zap_targets_${EVAL_NAME:-rep}_lane${LANE:-all}.txt"
   echo "EVAL done $(date -u +%H:%MZ)"
 fi
 echo ALL_DONE

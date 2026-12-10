@@ -1,0 +1,272 @@
+% Results section. \input{results} from the main file.
+% Needs: graphicx, booktabs, amsmath, xcolor. Figures in figures/, tables in tables/.
+% \placeholder{...} marks numbers or text that depend on runs still in progress (2026-12-08).
+\providecommand{\placeholder}[1]{\textcolor{red}{[#1]}}
+
+\section{Results}
+\label{sec:results}
+
+All results use the setting described in Section~\ref{sec:setup} unless stated otherwise: seven agents,
+individual rewards (one point per apple eaten), a 7$\times$7 egocentric view, episodes of 1000 steps that
+start with river pollution drawn uniformly from $[0.40, 0.50]$, and $10^8$ training steps per run.
+Apples regrow only while pollution is below 0.4, so every episode begins just above the level at which
+the orchard stops growing. The only manipulation is what agents are shown. Agents in the
+\emph{shown} condition receive three numbers each step, the same for every agent: the river's current
+pollution, the orchard's apple level, and the share of agents standing at the river. Unless noted, each
+condition has six independent training seeds; trained policies are evaluated on 256 episodes, and
+comparisons between conditions use two-sided exact rank-sum tests over seeds.
+
+% ---------------------------------------------------------------------------------------------------
+\subsection{Seeing the state of the commons is enough to sustain it}
+\label{sec:res-info}
+
+Figure~\ref{fig:learning} shows late-episode pollution over training. Agents that are not shown the
+state of the river and orchard never learn to keep the river clean: in all six seeds pollution stays
+near 0.85 for the whole of training, and agents eat about 5 apples each per episode, almost all of them
+in the first steps of the episode before the orchard dies. Agents that are shown it bring pollution
+below the apple growth threshold in all six seeds, at about $3$--$4\times10^7$ steps, and settle at
+about 0.33. They then eat about 140 apples each per episode (interquartile mean; 95\% CI
+$[136, 152]$), against about 5 without the information ($p = 0.002$, the smallest value six seeds per
+condition allow).
+
+A larger input alone does not explain this. In a third condition agents receive the same three numbers,
+but taken from an unrelated episode, so the input has the same form and range but says nothing about
+their own river. These agents behave exactly like agents that are shown nothing (0 of 6 seeds hold the
+river; about 5 apples each; $p = 0.002$ against the shown condition). What matters is that the numbers
+describe the agents' own commons.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig1_learning_curves}
+  \caption{\textbf{Agents keep the river clean only when they see the state of the river and orchard.}
+  Late-episode river pollution (mean over steps 900--1000 of each episode, averaged over the 256
+  parallel episodes of each training update) for seven agents with individual rewards. Episodes start
+  with pollution between 0.40 and 0.50. \emph{Shown the state}: every agent's observation includes the
+  river's pollution, the orchard's apple level and the share of agents at the river.
+  \emph{From an unrelated episode}: the same three numbers, taken from a different episode. Thin lines
+  are seeds (six per condition); thick lines are their means.}
+  \label{fig:learning}
+\end{figure}
+
+% ---------------------------------------------------------------------------------------------------
+\subsection{What they learn is a volunteer's dilemma}
+\label{sec:res-volunteer}
+
+The commons is not sustained by everyone contributing. In every seed one agent does almost all of the
+cleaning and the rest do none (Figure~\ref{fig:equilibrium}a). The cleaner lands about 430 cleaning hits
+per episode and eats about 65 apples; the others eat about 155. In one seed a second agent shares the
+job. This is the structure of a volunteer's dilemma: the commons needs one contributor, the contributor
+bears the cost, and everyone benefits.
+
+The arrangement is stable to unilateral role changes. We swapped each role for the other's learned policy
+and measured the swapped agent's apples on the same random seeds (Table~\ref{tab:role-swaps}). When the
+cleaner's body runs the eater's policy, the river fouls and the former cleaner eats on average 54 fewer
+apples per episode; when an eater's body runs the cleaner's policy, it eats 35 fewer. Both swaps lose in
+all six seeds, so each role is a best response to the others among the policies the agents learned. We
+did not test every possible deviation, so we describe the outcome as stable to role swaps rather than as
+a proven equilibrium.
+
+\begin{table*}[t]
+  \centering
+  \small
+  \caption{\textbf{Neither role pays to leave.} Apples per episode for the agent that switches role,
+  before and after, on the same random seeds (128 episodes per seed). \emph{Cleaner stops cleaning}: the
+  cleaner's body runs the eater's learned policy. \emph{Eater starts cleaning}: an eater's body runs the
+  cleaner's policy.}
+  \label{tab:role-swaps}
+  \input{tables/role_swaps}
+\end{table*}
+
+% ---------------------------------------------------------------------------------------------------
+\subsection{Monitoring keeps the arrangement in place}
+\label{sec:res-monitoring}
+
+The cleaner acts on what it is shown. We fixed the pollution value in the cleaner's input at 0.1
+(``clean'') for whole episodes, leaving its own view, the other agents and the real river unchanged
+(Figure~\ref{fig:equilibrium}b). Given this false reading the cleaner largely stops: its cleaning hits
+fall from 270--490 to 20--150 per episode, and late-episode pollution rises from 0.33 to between 0.49 and
+0.70, above the threshold in every seed. When it sees the true value it cleans in bursts, like a
+thermostat: it works while pollution climbs toward the threshold, pauses once the river is near 0.2, and
+starts again. Its own view matters too: hiding dirt from the cleaner's view also stops cleaning.
+In our reading, the shared state tells the cleaner \emph{when} to clean and its view tells it \emph{where}.
+
+Of the three shared numbers, pollution and the apple level carry the effect, and they largely stand in for
+each other. Holding one input at its average value for all agents (so it keeps a typical value but carries
+no information) lowers the share of late-episode steps with pollution below the threshold from
+0.84--0.88 to 0.52--0.81 for pollution and 0.64--0.79 for the apple level, while the share of agents at
+the river has no effect (0.84--0.89). Holding all three at once collapses the commons in most seeds
+(0.05--0.66; apples per agent fall from about 140 to 12--128). This is expected: apples grow only when
+the river is clean, so the apple level is itself a delayed reading of pollution. Fixing pollution at its
+\emph{average} hardly matters, while fixing it at ``clean'' stops the cleaner. A false signal does more
+damage than a missing one, because the cleaner trusts the number over what the apple level implies.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_equilibrium}
+  \caption{\textbf{A volunteer's dilemma, held in place by monitoring.} Seven agents shown the state of
+  the river and orchard; six seeds, 128 evaluation episodes per seed. \textbf{(a)} Within each seed
+  agents are ranked by cleaning. One agent does nearly all of it and eats about a third as much as the
+  others. Thin lines are seeds, the thick line is their mean, whiskers span the 10th--90th percentile
+  over episodes. \textbf{(b)} True river pollution over the episode, averaged over episodes. Blue: the
+  cleaner (the agent with the most cleaning hits) sees the true state. Grey: the pollution value in the
+  cleaner's input is fixed at 0.1 (``clean'') for the whole episode; its own view, the other agents and
+  the real river are unchanged. Thin lines are seeds; thick lines are means.}
+  \label{fig:equilibrium}
+\end{figure*}
+
+% ---------------------------------------------------------------------------------------------------
+\subsection{Social outcomes, and what changing incentives does instead}
+\label{sec:res-social}
+
+To compare with earlier work on common-pool resources we report the four social outcome metrics of
+\citet{perolat2017multi}, also used by \citet{hughes2018inequity}. For $N$ agents in an episode of $T$
+steps, with $R_i$ the return of agent $i$:
+\begin{align*}
+  U &= \frac{1}{T}\sum_{i=1}^{N} R_i,\\
+  E &= 1 - \frac{\sum_{i}\sum_{j} |R_i - R_j|}{2N\sum_{i} R_i},\\
+  S &= \frac{1}{N}\sum_{i=1}^{N} t_i, \quad t_i = \mathbb{E}[\,t \mid r^i_t > 0\,],\\
+  P &= \frac{1}{T}\Big(NT - \sum_{i}\sum_{t} \mathbb{1}[\text{$i$ tagged at $t$}]\Big).
+\end{align*}
+Efficiency $U$ is the total reward per step, equality $E$ is one minus the Gini coefficient of returns,
+sustainability $S$ is the average time at which rewards are collected (later means the resource lasts),
+and peace $P$ is the average number of untagged agents per step. We make two adaptations. First, $R_i$
+counts apples eaten (the environment's reward) rather than each condition's training reward; under a
+shared group reward every agent is trained on the group's total, and counting apples keeps the metrics
+about who actually ate. Second, our version of Cleanup has no time-out: a zapped agent is moved to a spawn
+point on the next step, so $P$ counts each zap hit as one tagged agent-step. Each metric is averaged over
+128 evaluation episodes per seed.
+
+Figure~\ref{fig:social} shows the four metrics for agents shown the state of the river and orchard, for
+agents shown nothing, and for agents shown nothing but trained on a \emph{shared group reward}, the
+standard way of removing the social dilemma by changing incentives. Without information, all apples are
+eaten in the first $\approx$65 steps ($S$) before the orchard dies, and efficiency is near zero: the
+tragedy of the commons in miniature. Showing the state raises efficiency to about one apple per step and
+moves consumption across the whole episode ($S \approx 490$, close to the 500 expected from steady
+consumption over 1000 steps).
+
+A shared group reward also sustains the commons (3 of 3 seeds), with similar sustainability and somewhat
+higher efficiency ($U \approx 1.14$ against $1.00$; the intervals overlap). The two routes differ in who
+eats. Under a shared reward the cleaner is paid through the group's total and never needs to eat: in
+every seed the worst-off agent eats nothing, and equality is $0.50$, against $0.88$ when agents are shown
+the state ($p = 0.024$). Showing the state leaves the cleaner with about 60 apples per episode
+(Figure~\ref{fig:incentives}). Agents that see the state are also the least peaceful: about 74 zap hits
+per episode, against about 26 under a shared reward (the differences in $P$ are small in absolute terms,
+under 0.05 of seven agents per step). Two other reward changes from the literature, social value
+orientation and inequity aversion \citep{hughes2018inequity}, did not sustain the commons with their
+default parameters (0 of 3 seeds each, essentially no apples), nor did inequity aversion combined with
+the shared state (\placeholder{Table~\ref{tab:shaped} in the appendix}). We did not tune these
+rewards, so we do not read this as evidence against them in general.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig6_social_outcomes}
+  \caption{\textbf{Social outcome metrics} of \citet{perolat2017multi}, computed on apples eaten, for
+  seven agents in the main setting (128 evaluation episodes per seed). Small dots are seeds; large dots
+  and bars are means with 95\% $t$ confidence intervals. Seeds: six per condition, three for the shared
+  group reward, \placeholder{six} for the state plus reputation. Equality for the two rows that eat
+  almost nothing is computed on a handful of apples. Peace counts zap hits as tagged agent-steps; its
+  axis is zoomed (the maximum is 7).}
+  \label{fig:social}
+\end{figure*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_incentives}
+  \caption{\textbf{Changing what agents are paid for versus what they see.} Apples per agent, the
+  worst-off agent's apples, and inequality of apples (Gini) for agents shown the state of the river and
+  orchard (individual reward, six seeds) and agents trained on a shared group reward (not shown the
+  state, three seeds). Small dots are seeds; large dots and bars are means with 95\% $t$ confidence
+  intervals. Under the shared reward the agent that cleans eats nothing.}
+  \label{fig:incentives}
+\end{figure*}
+
+% ---------------------------------------------------------------------------------------------------
+\subsection{Reputation is no substitute for seeing the commons}
+\label{sec:res-reputation}
+
+Human groups often sustain commons through reputation and sanctions. We tested whether showing agents
+\emph{who} has been cleaning, rather than the state of the commons, has a similar effect. In the
+reputation conditions every agent's view marks each visible agent's identity and its recent record of
+cleaning and eating (exponential moving averages with a memory of about 100 steps), with rewards unchanged.
+
+Reputation alone does not start cleaning. Without the state of the river and orchard, agents with
+reputation eat \placeholder{about 7} apples each per episode, the same as agents shown nothing
+(Figure~\ref{fig:reputation}a; \placeholder{0 of 6} seeds hold the river), and they score as poorly on
+every social metric (Figure~\ref{fig:social}). With the state shown, adding reputation leaves agents
+\placeholder{about where they were} (\placeholder{131 against 140 apples; 95\% CI ...}). With
+\placeholder{six} seeds per condition the intervals overlap, so we find no detectable effect, which is
+not the same as showing there is none.
+
+Agents also do not learn to punish free-riders (Figure~\ref{fig:reputation}b). Without the state,
+cleaners are zapped no more often than the agents that do not clean. With the state, cleaners are zapped
+somewhat \emph{more} often (about $1.1\times$ without reputation and \placeholder{$2\times$} with it). A
+control in which reputations are shuffled among agents every episode, so that they no longer describe the
+agent displaying them, shows the same pattern (about $1.4\times$; Appendix), so we attribute it to where
+cleaners stand (at the river, where zaps land) rather than to targeting.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_reputation}
+  \caption{\textbf{Reputation is no substitute for seeing the state of the river and orchard, and
+  free-riders are not singled out.} \emph{With reputation}: each agent's view marks every visible agent's
+  identity and its recent cleaning and eating record. \textbf{(a)} Apples per agent per episode (256
+  evaluation episodes). \textbf{(b)} Times zapped per episode by cleaners (agents with at least 10
+  cleaning hits per episode) divided by times zapped by the others (64 episodes); 1 means equal. Small
+  dots are seeds; large dots and bars are means with 95\% $t$ confidence intervals. Six seeds without
+  reputation, \placeholder{six} with.}
+  \label{fig:reputation}
+\end{figure*}
+
+% ---------------------------------------------------------------------------------------------------
+\subsection{When information is not enough}
+\label{sec:res-limits}
+
+Information is necessary in this setting but not sufficient. Moving only the start pollution below the
+apple threshold, to $[0.25, 0.35]$ with everything else unchanged, is enough to break it: agents shown
+the same state never hold the river (0 of 3 seeds; late-episode pollution about 0.79) and eat about 13
+apples each, mostly from the orchard's growth before the river fouls. No agent takes on the cleaning:
+every agent cleans a little (about 20--100 hits per episode) and none commits
+(Figure~\ref{fig:settings}). The agents do read the shared state, since fixing the top cleaner's
+pollution value at ``clean'' stops its cleaning entirely, but no volunteer emerges. A second setting
+that differs from the main one in four ways (start pollution drawn from $[0.20, 0.60]$, a 5$\times$5 view,
+$\gamma = 0.999$, and $3\times10^8$ training steps) fails the same way: 0 of 3 seeds, about 7 apples
+each. One possible reading is that a below-threshold start gives agents apples that need no cleaning, so
+the much later payoff of restoring a fouled river is never learned. Starting just above the threshold
+instead makes the first apples of every episode follow a few cleaning actions. Our runs show that the
+start matters, not which of these mechanisms is responsible.
+
+Group size matters too. With two agents, the shown state again sustains the commons (3 of 3 seeds, against
+0 of 3 without it; Appendix Figure~\ref{fig:two-agents}), but the cleaning is shared: the main cleaner
+makes about 320 hits per episode and the other agent about 170, and each eats far more than a cleaner in
+the seven-agent group (about 255 and 320 apples). Once trained, the two-agent cleaner does not depend on
+the shared reading: fixing it at ``clean'' changes nothing. \placeholder{Agent-count sweep (3, 4, 5, 10
+and 14 agents, three seeds each, plus 14 agents without the state): at what group size does showing the
+state stop sustaining the commons, does a single volunteer persist, and when does the cleaner start to
+depend on the shared reading? Figure and two to three sentences once the runs finish.}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig7_settings}
+  \caption{\textbf{The same information, but no one volunteers.} Agents shown the state of the river and
+  orchard in three settings, ranked by cleaning as in Figure~\ref{fig:equilibrium}a; 128 evaluation
+  episodes per seed. Blue circles (six seeds): the main setting, start pollution between 0.40 and 0.50.
+  Magenta squares (three seeds): the main setting with only the start moved below the apple threshold,
+  between 0.25 and 0.35. Green triangles (three seeds): start pollution between 0.20 and 0.60, a
+  5$\times$5 view, a longer discount horizon ($\gamma = 0.999$) and $3\times10^8$ training steps. Thin lines
+  are seeds; thick lines are their means.}
+  \label{fig:settings}
+\end{figure}
+
+% \placeholder{Figure: agent-count sweep (fig7_agents): river held and apples per agent against the number
+% of agents, shown vs not shown; share of cleaning done by the top agent.}
+
+% Appendix (move to the appendix file):
+% \begin{figure*}[t]
+%   \centering
+%   \includegraphics[width=\textwidth]{figures/figS1_two_agents}
+%   \caption{\textbf{Two agents.} The main setting with two agents, three seeds. (a) Late-episode
+%   pollution over training, as in Figure~\ref{fig:learning}. (b) Both agents clean, the main cleaner
+%   about twice as much as the other. (c) Fixing the cleaner's pollution value at ``clean'' has no effect
+%   with two agents.}
+%   \label{fig:two-agents}
+% \end{figure*}

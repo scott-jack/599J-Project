@@ -110,10 +110,12 @@ def _recurrent_policy(cond, env, params, suffix_override):
     return init, act, after_step
 
 
-def rollout(cond, env, params, n_envs, suffix_override=None, seed=0, obs_hook=None, suffix_hook=None):
+def rollout(cond, env, params, n_envs, suffix_override=None, seed=0, obs_hook=None, suffix_hook=None,
+            frames=False):
     """suffix_override: (index, value) for the suffix; for OLg / OLs (message, None): that message always.
     Feedforward runs only: obs_hook(i, obs_i) -> obs_i and suffix_hook(i, suffix) -> suffix edit what agent i
-    sees (probes; i is a Python int). Output adds per-agent eaten_agent / clean_agent [n_envs, T, N]."""
+    sees (probes; i is a Python int). Output adds per-agent eaten_agent / clean_agent [n_envs, T, N].
+    frames=True also returns the grid, agent locations and actions after every step (for figures)."""
     n = env.num_agents
     recurrent = hasattr(env, "rnn_config")
     if recurrent:
@@ -159,7 +161,7 @@ def rollout(cond, env, params, n_envs, suffix_override=None, seed=0, obs_hook=No
             acts = jnp.stack(acts)
             zapped = info["zapped"]
             out = dict(
-                pollution=gs[0], at_river=gs[2],
+                pollution=gs[0], at_river=gs[2], apples_gs=gs[1],
                 apples=jnp.sum(state.grid[apple_locs[:, 0], apple_locs[:, 1]] == Items.apple),
                 clean=jnp.mean(acts == Actions.zap_clean),
                 zap=jnp.mean(acts == Actions.zap_forward),
@@ -171,7 +173,13 @@ def rollout(cond, env, params, n_envs, suffix_override=None, seed=0, obs_hook=No
                 zapped_river=jnp.sum(zapped * zone[state2.agent_locs[:, 0], state2.agent_locs[:, 1]]),
                 growth=gs[SUFFIX_NAMES.index("growth")], msg=msg,
                 eaten_agent=info["apples_eaten"], clean_agent=info["clean_hits"],
+                # per agent: hit by a zap this step, fired a zap, true clean reputation before the step,
+                # standing in the river zone
+                zapped_agent=zapped, zap_agent=(acts == Actions.zap_forward).astype(jnp.int32),
+                rep_agent=info["rep_clean"], river_agent=zone[state.agent_locs[:, 0], state.agent_locs[:, 1]],
             )
+            if frames:
+                out.update(grid=state2.grid, locs=state2.agent_locs, acts=acts)
             return (obs2, state2, key, pc), out
 
         pc0 = r_init(state) if recurrent else jnp.zeros(())
